@@ -95,12 +95,18 @@ export function realCheck(box: HTMLElement, world: World) {
     ask();
     if (problem) step.textContent = problem;
   });
+  let starting = false;
   q('.tone').addEventListener('click', async () => {
     const b = q('.tone');
+    if (starting) return;
     if (tone) { tone.stop(); tone = null; }
     else {
-      await world.hush();
-      const c = await audio(), o = new OscillatorNode(c, { frequency: TONE_HZ }), g = new GainNode(c, { gain: 0 });
+      // A second tap while the sound is waking up would start a second tone that nothing can stop.
+      starting = true;
+      let c: AudioContext;
+      try { await world.hush(); c = await audio(); } finally { starting = false; }
+      if (gone) return;
+      const o = new OscillatorNode(c, { frequency: TONE_HZ }), g = new GainNode(c, { gain: 0 });
       o.connect(g).connect(c.destination);
       g.gain.linearRampToValueAtTime(0.7, c.currentTime + 1.5);
       o.start();

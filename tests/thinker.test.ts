@@ -10,13 +10,15 @@ class FakeWorker {
   sent: { id: number; ask?: string; args: unknown[]; stop?: number }[] = [];
   dead = false;
   constructor() { FakeWorker.all.push(this); if (!FakeWorker.silent) queueMicrotask(() => this.say({ ready: true })); }
-  postMessage(m: never) { this.sent.push(m); const { id, ask } = m as { id: number; ask?: string }; if (ask === 'load') queueMicrotask(() => this.say({ id, value: { id: 70 + this.sent.length } })); }
+  postMessage(m: never) { this.sent.push(m); const { id, ask } = m as { id: number; ask?: string }; if (['load', 'extend', 'again'].includes(ask!)) queueMicrotask(() => this.say({ id, value: laid(70 + this.sent.length) })); }
   terminate() { this.dead = true; }
   say(data: unknown) { this.onmessage?.({ data }); }
   crash() { this.onerror?.({ preventDefault() {} }); }
 }
 const engine = vi.hoisted(() => ({ made: 0 }));
-vi.mock('../src/sim/engine', () => ({ GONE: 'gone', Engine: class { constructor() { engine.made++; } load() { return Promise.resolve({ id: 1 }); } listen() { return Promise.resolve('from the page itself'); } } }));
+vi.mock('../src/sim/engine', () => ({ GONE: 'gone', Engine: class { constructor() { engine.made++; } load() { return Promise.resolve({ id: 1, data: { center: [77, 12], buildings: [] } }); } again() { return this.load(); } listen() { return Promise.resolve('from the page itself'); } } }));
+const home = (k: number) => ({ rings: [[[77, k]]], height: 6 }) as never;
+const laid = (id: number) => ({ id, data: { center: [77, 12], buildings: [home(id)] } });
 const settle = () => new Promise((r) => setTimeout(r, 5));
 
 describe('the engine in its worker', () => {
@@ -34,7 +36,24 @@ describe('the engine in its worker', () => {
     expect(FakeWorker.all).toHaveLength(2);
     void t.listen(id, { x: 1, y: 1 }).catch(() => undefined);
     await settle();
-    expect(FakeWorker.all[1]!.sent.map((m) => m.ask)).toEqual(['load', 'listen']);
+    expect(FakeWorker.all[1]!.sent.map((m) => m.ask)).toEqual(['again', 'listen']);
+    // The same buildings in the same order, not whatever the map answers this time.
+    expect(FakeWorker.all[1]!.sent[0]!.args).toEqual([[77, 12], [home(71)], []]);
+  });
+  it('keeps the street on screen however many others are looked at', async () => {
+    const t = await make(), { id } = await t.load([77, 12]);
+    const ask = async () => { const job = t.listen(id, { x: 1, y: 1 }); await settle(); const w = FakeWorker.all[0]!; w.say({ id: w.sent.at(-1)!.id, value: 'heard' }); return job; };
+    await expect(ask()).resolves.toBe('heard');
+    for (let i = 0; i < 60; i++) await t.load([77, 12 + i / 100]);
+    await expect(ask()).resolves.toBe('heard');
+  });
+  it('lays drawn buildings out again after a crash, without the street they were drawn on', async () => {
+    const t = await make(), { id } = await t.load([77, 12]), drawn = await t.extend(id, [home(5)]);
+    await settle();
+    FakeWorker.all[0]!.crash();
+    void t.listen(drawn.id, { x: 1, y: 1 }).catch(() => undefined);
+    await settle();
+    expect(FakeWorker.all[1]!.sent[0]).toMatchObject({ ask: 'again', args: [[77, 12], [home(72)], [home(5)]] });
   });
   it('moves the work to the page after repeated crashes', async () => {
     const t = await make(), { id } = await t.load([77, 12]);

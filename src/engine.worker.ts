@@ -19,12 +19,12 @@ function packed(laid: Laid): [Laid, Transferable[]] {
 }
 
 self.onmessage = async ({ data }: MessageEvent) => {
-  const { id, stop, ask, args } = data as { id: number; stop?: number; ask: 'load' | 'extend' | 'listen' | 'plan' | 'guess'; args: never[] };
+  const { id, stop, ask, args } = data as { id: number; stop?: number; ask: 'load' | 'extend' | 'again' | 'listen' | 'plan' | 'guess'; args: never[] };
   if (stop !== undefined) return void stopped.add(stop);
   const halt = () => stopped.has(id);
   try {
     if (!engine) throw new Unsupported('No graphics here.');
-    if (ask === 'load' || ask === 'extend') {
+    if (ask === 'load' || ask === 'extend' || ask === 'again') {
       const [laid, move] = packed(await (engine[ask] as (...a: never[]) => Promise<Laid>)(...args));
       post({ id, value: laid }, move);
     } else if (ask === 'guess') post({ id, value: engine.guess(...(args as unknown as Parameters<Engine['guess']>)) });

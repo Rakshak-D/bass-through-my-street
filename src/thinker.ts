@@ -8,12 +8,17 @@ import type { Ask, Plan, Reading } from './sim/street';
 
 type Tried = (spot: Cell, heading: Heading, done: number, of: number) => void;
 interface Job { ok: (v: never) => void; no: (e: Error) => void; tried?: Tried }
-type Task = 'load' | 'extend' | 'listen' | 'plan' | 'guess';
+type Task = 'load' | 'extend' | 'again' | 'listen' | 'plan' | 'guess';
 
 /** A worker that has said nothing by now is not going to. */
 const PATIENCE = 12_000;
 /** After this many crashes the work moves to the page itself. */
 const MOST_CRASHES = 2;
+/** Streets remembered at once: the one in use and a few looked at in passing. */
+const MOST_STREETS = 12;
+
+/** What it takes to lay the same street out again, building for building. */
+interface Known { center: LngLat; mapped: Building[]; added: Building[]; engine: number; life: number }
 
 /** The page's side of the engine. Uses a worker where it can, and this thread where it cannot. */
 export class Thinker {
@@ -25,10 +30,12 @@ export class Thinker {
   private ready!: Promise<void>;
   /**
    * The page's own numbers for streets. A fresh engine knows none of the old ones, so this
-   * remembers how each was made and lays it out again when somebody asks for it.
+   * remembers what stood in each and lays it out again when somebody asks for it.
    */
-  private streets = new Map<number, { made: () => Promise<Laid>; engine: number; life: number }>();
+  private streets = new Map<number, Known>();
   private life = 0;
+  /** The street somebody last asked about. Looking ahead must never push it out. */
+  private playing = 0;
 
   constructor() { this.start(); }
 
@@ -103,33 +110,43 @@ export class Thinker {
   }
 
   /** Lays a street out and gives it a number of the page's own. */
-  private async lay(made: () => Promise<Laid>): Promise<Laid> {
-    const laid = await made(), id = ++this.count;
-    this.streets.set(id, { made, engine: laid.id, life: this.life });
-    if (this.streets.size > 40) this.streets.delete(this.streets.keys().next().value!);
+  private keep(laid: Laid, added: Building[] = []): Laid {
+    const id = ++this.count;
+    this.streets.set(id, { center: laid.data.center, mapped: laid.data.buildings, added, engine: laid.id, life: this.life });
+    if (this.streets.size > MOST_STREETS) for (const old of this.streets.keys()) if (old !== this.playing) { this.streets.delete(old); break; }
     return { ...laid, id };
+  }
+
+  private async again(s: Known): Promise<Laid> {
+    const { life } = this, laid = await this.ask<Laid>('again', [s.center, s.mapped, s.added]);
+    s.engine = laid.id;
+    s.life = life;
+    return laid;
   }
 
   /** Asks about a street, laying it out again first if the engine has lost it. */
   private async about<T>(id: number, job: (engine: number) => Promise<T>): Promise<T> {
     const s = this.streets.get(id);
     if (!s) throw new Error(GONE);
-    // The street in use is always the last to be forgotten.
-    this.streets.delete(id);
-    this.streets.set(id, s);
-    const again = async () => { const life = this.life; s.engine = (await s.made()).id; s.life = life; };
+    this.playing = id;
     await this.ready.catch(() => undefined);
-    if (s.life !== this.life) await again();
+    if (s.life !== this.life) await this.again(s);
     try { return await job(s.engine); } catch (e) {
       if ((e as Error).message !== GONE) throw e;
-      await again();
+      await this.again(s);
       return job(s.engine);
     }
   }
 
-  load(center: LngLat) { return this.lay(() => this.ask<Laid>('load', [center])); }
+  async load(center: LngLat) { return this.keep(await this.ask<Laid>('load', [center])); }
   /** `added` is every building drawn by hand so far, not only the newest. */
-  extend(id: number, added: Building[]) { return this.lay(() => this.about(id, (e) => this.ask<Laid>('extend', [e, added]))); }
+  async extend(id: number, added: Building[]) { return this.keep(await this.about(id, (e) => this.ask<Laid>('extend', [e, added])), added); }
+  /** The drawing of a street that is on screen, made afresh with the very same buildings. */
+  async redraw(id: number): Promise<Laid> {
+    const s = this.streets.get(id);
+    if (!s) throw new Error(GONE);
+    return { ...(await this.again(s)), id };
+  }
   listen(id: number, cell: Cell, heading: Heading = null, signal?: AbortSignal) { return this.about(id, (e) => this.ask<Reading>('listen', [e, cell, heading], signal)); }
   guess(id: number, cell: Cell, heading: Heading = null) { return this.about(id, (e) => this.ask<Reading>('guess', [e, cell, heading])); }
   plan(id: number, now: Reading, ask: Ask, tried: Tried, signal?: AbortSignal) { return this.about(id, (e) => this.ask<Plan | null>('plan', [e, now, ask], signal, tried)); }

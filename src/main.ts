@@ -174,6 +174,8 @@ async function visitStreet(center: LngLat, place: string, wish: Wish): Promise<b
     return false;
   }
   if (mine !== opening) return false;
+  // It came after all. A street that took too long has already been given up on in words.
+  $('fatal').hidden = true;
   openedAt = performance.now();
   const { data } = laid;
   document.body.classList.remove('loading');
@@ -210,7 +212,7 @@ async function visitStreet(center: LngLat, place: string, wish: Wish): Promise<b
   if (data.buildings.length < 25) say(data.buildings.length ? 'Few buildings are mapped here. Add the missing ones.' : 'Nobody has mapped this street yet. Add its buildings.', 7000);
   else if (data.missing) say(`Part of this street is missing: ${data.missing} of the map pieces did not load. Search it again in a moment.`, 9000);
   const s = state!, cell = s.street.stand(to) ?? { x: N / 2, y: N / 2 };
-  if (wish.floor) { const f = toCell(s.street.frame, wish.floor); if (inside(f, 45) && metres(f, cell) < 60) Object.assign(s, { floor: { ...f, r: s.floor.r }, placed: true }); }
+  if (wish.floor) { const f = toCell(s.street.frame, wish.floor); if (inside(f, 45) && metres(f, cell) < FLOOR_MOST + 2) Object.assign(s, { floor: { ...f, r: s.floor.r }, placed: true }); }
   if (wish.heading !== undefined && s.size !== 'party') s.heading = wish.heading;
   s.lift = wish.lift ?? 0;
   await settle(cell, null, { drop: true, keep: true });
@@ -281,12 +283,15 @@ function crowd() {
   fader.crowd(s.seen.map((l) => l + add - WINDOW_LOSS.open), SLEEP_LIMIT, s.home === null ? null : s.seen[s.home]! + add - WINDOW_LOSS[s.open ? 'open' : 'closed']);
 }
 
+/** How far from the speaker people still dance, in metres. A link rounds its places, so reading one allows 2 m more. */
+const FLOOR_MOST = 45;
+
 /** Stops the speaker here and runs the full waves. */
 async function settle(cell: Cell, known: Reading | null, { drop = false, keep = false, dusk = false } = {}) {
   const s = state!;
   // Moved by hand, the boxes stand together again and play in every direction.
   if (!known && !keep) { s.heading = null; s.lift = 0; }
-  if (!known && !(s.placed && metres(cell, s.floor) < 30)) Object.assign(s, { floor: s.street.floorFor(cell), placed: false });
+  if (!known && !(s.placed && metres(cell, s.floor) < FLOOR_MOST + 2)) Object.assign(s, { floor: s.street.floorFor(cell), placed: false });
   layFloor();
   const { heading } = s;
   const mine = ++turn;
@@ -566,8 +571,8 @@ function field(dt: number, moving: boolean) {
   const s = state!, { aim, floor } = city, trying = cast.ghost !== null && auditioning;
   const k = calmMotion ? 1 : 1 - Math.exp(-dt * (trying ? 11 : 4.5)), heading = trying ? cast.ghostHeading : s.heading;
   const spot = city.place(trying ? cast.ghost! : toLngLat(s.street.frame, at));
-  aim.x = trying || !calmMotion && Math.hypot(aim.x - spot.x, aim.y - spot.y) < 60 ? aim.x + (spot.x - aim.x) * (trying ? k : 1) : spot.x;
-  aim.y = trying || !calmMotion && Math.hypot(aim.y - spot.y, 0) < 60 ? aim.y + (spot.y - aim.y) * (trying ? k : 1) : spot.y;
+  aim.x = trying ? aim.x + (spot.x - aim.x) * k : spot.x;
+  aim.y = trying ? aim.y + (spot.y - aim.y) * k : spot.y;
   if (heading !== null) aim.heading = aim.turned < 0.05 ? heading : aim.heading + (around(heading - aim.heading + 180) - 180) * k;
   aim.turned += (Number(heading !== null) - aim.turned) * k;
   const size = ({ party: 36, dj: 78, wedding: 100 } as const)[s.size] * 10 ** (fader.value / 45);
@@ -995,7 +1000,9 @@ async function letThemSleep(): Promise<boolean> {
     const street = state;
     hurried = true;
     $('save').classList.add('busy');
-    while (state === street && !street.reading && !driving && !dragging) await new Promise((r) => setTimeout(r, 100));
+    while (state === street && !street.reading && turnBusy !== -1 && !driving && !dragging) await new Promise((r) => setTimeout(r, 100));
+    // That run failed. Pressing the button is a good reason to try it once more.
+    if (state === street && !street.reading && !driving && !dragging) await settle({ x: Math.round(at.x), y: Math.round(at.y) }, null, { keep: true });
     hurried = false;
     if (!seeking) $('save').classList.remove('busy');
     if (state !== street) return false;
@@ -1245,8 +1252,10 @@ function saveLink() {
 }
 /** Everything needed to see this street again, and the dare that goes with it. */
 function linkTo({ dare: d = dare, neighbour: inside = false }: { dare?: Dare | null; neighbour?: boolean } = {}) {
-  const s = state!;
-  return writeShared({ center: s.data.center, place: s.place, speaker: s.street.lngLat(s.now!.speaker), home: s.home === null ? undefined : s.street.centres[s.home]!, size: s.size, bass: fader.value, heading: s.heading, floor: s.placed || s.heading !== null ? toLngLat(s.street.frame, s.floor) : undefined, lift: s.lift, neighbour: inside, dare: inside ? null : d });
+  const s = state!, usual = s.street.floorFor(s.now!.speaker);
+  // A plan may stand the speaker somewhere else around the same dancers, so the floor goes along whenever it is not the obvious one.
+  const floor = s.placed || s.heading !== null || metres(s.floor, usual) > 0.5 ? toLngLat(s.street.frame, s.floor) : undefined;
+  return writeShared({ center: s.data.center, place: s.place, speaker: s.street.lngLat(s.now!.speaker), home: s.home === null ? undefined : s.street.centres[s.home]!, size: s.size, bass: fader.value, heading: s.heading, floor, lift: s.lift, neighbour: inside, dare: inside ? null : d });
 }
 // Somebody pasted another link into this tab.
 addEventListener('hashchange', () => location.reload());
@@ -1605,7 +1614,7 @@ function moveFloor(p: LngLat, done: boolean) {
   if (!s) return;
   const c = toCell(s.street.frame, p), room = metres(c, at);
   // Nobody dances inside a wall, on top of the speaker or out of earshot.
-  if (done) { const open = s.street.stand(p); if (open && metres(open, at) > 4 && metres(open, at) < 45) Object.assign(s, { floor: { ...open, r: s.floor.r }, placed: true }); else if (room >= 45) say('Keep the dance floor within 45 m of the speaker.'); layFloor(); writeLink(); refresh(); }
+  if (done) { const open = s.street.stand(p); if (open && metres(open, at) > 4 && metres(open, at) < FLOOR_MOST) Object.assign(s, { floor: { ...open, r: s.floor.r }, placed: true }); else if (room >= FLOOR_MOST) say(`Keep the dance floor within ${FLOOR_MOST} m of the speaker.`); layFloor(); writeLink(); refresh(); }
   else { Object.assign(city.floor, city.place(p)); }
   map.triggerRepaint();
 }
@@ -1824,7 +1833,7 @@ map.on('webglcontextrestored', () => void think(async () => {
   map.addLayer(city);
   const s = state;
   if (!s) return;
-  const { mesh } = await (s.added.length ? thinker.extend(s.id, s.added) : thinker.load(s.data.center));
+  const { mesh } = await thinker.redraw(s.id);
   if (state !== s) return;
   city.setStreet(s.data, mesh, s.street.scene, s.street.mask);
   if (s.seen) { city.setLevels(s.seen, spared(s.seen)); layFloor(); if (on) kick(); }

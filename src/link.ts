@@ -32,7 +32,8 @@ export function writeShared(s: Shared): string {
   if (s.size) q.set('size', s.size);
   if (s.bass) q.set('bass', s.bass.toFixed(1));
   if (s.floor) q.set('floor', at(s.floor));
-  if (s.heading !== null) { q.set('face', s.heading.toFixed(1)); if (s.lift) q.set('lift', s.lift.toFixed(1)); } else if (s.lift) q.set('lift', s.lift.toFixed(1));
+  if (s.heading !== null) q.set('face', s.heading.toFixed(1));
+  if (s.lift) q.set('lift', s.lift.toFixed(1));
   if (s.home) q.set('home', at(s.home));
   if (s.neighbour && s.home) q.set('view', 'neighbour');
   if (s.dare) { q.set('beat', `${s.dare.beat}`); q.set('with', `${s.dare.size},${s.dare.bass.toFixed(1)}`); }

@@ -67,6 +67,17 @@ export class Engine {
     return this.lay(data, [...data.buildings, ...added]);
   }
 
+  /**
+   * Lays out a street the page already shows, after this engine lost it. The page counts its buildings by number,
+   * so it gets exactly the ones it had, even if the map answers with more or fewer this time.
+   */
+  async again(center: LngLat, mapped: Building[], added: Building[]): Promise<Laid> {
+    const bare: StreetData = { center, buildings: mapped, neighbours: [], flat: [], green: [], water: [], roads: [], names: [], quiet: [], known: [], missing: 0 };
+    // The map only fills in the scenery. Without it the street still works.
+    const data = await loadStreet(center).then((d) => ({ ...d, buildings: mapped }), () => bare);
+    return this.lay(data, [...mapped, ...added]);
+  }
+
   private lay(data: StreetData, buildings: Building[]): Laid {
     const street = new Street(data.center, buildings);
     const id = ++this.count;

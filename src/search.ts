@@ -183,8 +183,9 @@ export class Search {
       const wait = this.lastAsked + 1100 - performance.now();
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
       if (mine !== this.turn) return;
+      // "Nothing there" only counts when both have looked. One of them failing is not an answer, so it is not kept.
       this.lastAsked = performance.now();
-      found = await askNominatim(text, AbortSignal.timeout(8000)).catch(() => found);
+      found = await askNominatim(text, AbortSignal.timeout(8000)).catch(() => null);
     }
     if (found) this.asked.set(`all ${fold(text)}`, found);
     if (mine !== this.turn) return;
