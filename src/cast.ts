@@ -21,6 +21,14 @@ export class Cast {
   /** A hand shows how to drag, until somebody does. */
   coach = true;
   still = false;
+  /** Which way the pair faces, in degrees from north. Null while the boxes stand together. */
+  heading: number | null = null;
+  /** The spot being tried, and which way it would face. */
+  ghostHeading: number | null = null;
+  /** Where people dance, and how far that is across, in metres. */
+  floor: { at: LngLat; r: number } | null = null;
+  /** Is the music on? */
+  party = false;
   ghost: LngLat | null = null;
   nudge: LngLat | null = null;
   bed: { at: LngLat; mood: Art } | null = null;
@@ -49,6 +57,15 @@ export class Cast {
     const since = (k: keyof typeof this.began) => (this.still ? 9 : now - this.began[k]);
     const out: Sprite[] = (this.signs ? this.quiet : []).map((q) => ({ art: q.kind, ...place(q.at), z: 3, scale: 0.8, alpha: 0.88 }));
 
+    if (this.floor && this.signs) {
+      const p = place(this.floor.at);
+      // Seven friends, each a little out of step.
+      for (let i = 0; i < 7; i++) {
+        const a = i * 2.4 + 0.5, far = this.floor.r * (0.25 + 0.6 * ((i * 0.37) % 1)), hop = this.still || !this.party ? 0 : Math.abs(Math.sin(now * (7.2 + (i % 3) * 0.35) + i)) * (3 + this.bass * 8);
+        out.push({ art: (['dance1', 'dance2', 'dance3'] as const)[i % 3]!, x: p.x + Math.cos(a) * far, y: p.y + Math.sin(a) * far, ay: -1, dx: Math.cos(a) * 13, dy: Math.sin(a) * 7 + hop, scale: 0.62, sx: this.party && !this.still && Math.sin(now * 3.6 + i * 1.7) > 0 ? -1 : 1, alpha: 1 });
+      }
+      out.sort((a, b) => Number(a.art.startsWith('dance')) - Number(b.art.startsWith('dance')) || b.y - a.y);
+    }
     if (this.hall) out.push({ art: 'hall', ...place(this.hall), z: 12 });
     if (this.nudge) {
       const p = place(this.nudge), t = this.still ? 0.5 : (now % 1.5) / 1.5;
@@ -95,18 +112,25 @@ export class Cast {
 
   /** The speaker and the spots being tried, as solid things. It keeps one shoulder turned towards the camera. */
   solids(place: (p: LngLat) => { x: number; y: number }, bearing: number): Solid[] {
-    const out: Solid[] = [], want = -Math.PI / 2 - (bearing * Math.PI) / 180 + 0.5;
+    const out: Solid[] = [], compass = (h: number) => Math.PI / 2 - (h * Math.PI) / 180, want = this.heading !== null ? compass(this.heading) : -Math.PI / 2 - (bearing * Math.PI) / 180 + 0.5;
     this.yaw = this.yaw === null || this.still ? want : this.yaw + Math.atan2(Math.sin(want - this.yaw), Math.cos(want - this.yaw)) * 0.12;
     const stack = this.size === 'wedding', { up, sx, sy } = this.act;
-    const body = { kind: stack ? ('stack' as const) : ('speaker' as const), tall: (stack ? 62 : 68) * this.grown * (screen.w < 860 ? 0.82 : 1), least: stack ? 5 : 2.6 * this.grown, yaw: this.yaw };
-    if (this.speaker) out.push({ ...body, ...place(this.speaker), lift: up, wide: sx, high: sy, roll: this.lean, cone: this.bass, alpha: 1 });
+    const body = { kind: stack ? ('stack' as const) : ('speaker' as const), tall: (stack ? 54 : 56) * this.grown * (screen.w < 860 ? 0.82 : 1), least: stack ? 5 : 2.6 * this.grown, yaw: this.yaw };
+    if (this.speaker) {
+      const me = { ...body, ...place(this.speaker), lift: up, wide: sx, high: sy, roll: this.lean, cone: this.bass, alpha: 1 };
+      // Aimed, they stand one behind the other. The one behind pushes while the one in front pulls.
+      if (this.heading === null) out.push(me);
+      else out.push({ ...me, shift: 0.4, high: sy * 0.86, wide: sx * 0.86 }, { ...me, shift: -0.4, high: sy * 0.86, wide: sx * 0.86, cone: 1 - this.bass });
+    }
     if (this.theirs && this.speaker) {
       const p = place(this.theirs), q = place(this.speaker);
       if (Math.hypot(p.x - q.x, p.y - q.y) > 7) out.push({ ...body, ...p, lift: 0, wide: 0.85, high: 0.85, roll: 0, cone: 0, alpha: 0.35 });
     }
     if (this.ghost) {
       const t = this.still ? 1 : ease(clamp((performance.now() / 1000 - this.began.ghost) / 0.22));
-      out.push({ ...body, ...place(this.ghost), lift: 24 * (1 - t), wide: 0.85, high: 0.85, roll: 0, cone: 0, alpha: 0.6 });
+      const me = { ...body, ...place(this.ghost), lift: 24 * (1 - t), wide: 0.8, high: 0.8, roll: 0, cone: 0, alpha: 0.6 };
+      if (this.ghostHeading === null) out.push(me);
+      else out.push({ ...me, yaw: compass(this.ghostHeading), shift: 0.4 }, { ...me, yaw: compass(this.ghostHeading), shift: -0.4 });
     }
     return out;
   }

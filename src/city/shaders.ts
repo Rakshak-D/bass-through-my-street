@@ -297,3 +297,36 @@ void main(){
 }`;
 
 export const HALF = SIZE_M / 2;
+
+/**
+ * Where the bass is sent, and where people dance. The outline is the pair's real pattern in open air
+ * at 63 Hz: a circle while the boxes stand together, a heart once they are aimed.
+ */
+export const AIM_FS = `#version 300 es
+precision highp float; in vec2 vAt; uniform vec4 uAim,uFloor; uniform vec2 uFace; uniform float uTurned,uClock,uBass,uStill,uOver,uPixel; out vec4 o;
+${HASH}
+void main(){
+  vec4 c=vec4(0.);
+  if(uAim.w>.003){
+    vec2 d=vAt-uAim.xy; float r=length(d), along=dot(d,uFace)/max(r,.01);
+    float heart=abs(sin(${((2 * Math.PI * 63 * 1.4) / 343 / 2).toFixed(4)}*(1.+along))), R=uAim.z*mix(1.,heart,uTurned);
+    float w=uPixel*mix(3.,1.7,uOver), edge=exp(-pow((r-R)/w,2.))+.45*exp(-pow((r-R)/(w*4.),2.)), in_=smoothstep(R,R*.55,r)*step(.5,R);
+    // Rings roll outwards, but only where the bass really goes.
+    float ring=pow(.5+.5*sin(r*.42-uClock*7.),6.)*(1.-uStill)*in_*smoothstep(2.,14.,r);
+    vec3 warm=mix(vec3(.98,.17,.48),vec3(1.,.72,.16),clamp(r/max(R,1.),0.,1.));
+    float strong=.45+.55*uTurned, a=clamp(mix(edge*.7+in_*.2+ring*.3,edge*.95+in_*.07+ring*.12,uOver)*strong,0.,1.)*uAim.w;
+    c=vec4(mix(warm,vec3(1.,.93,.78),edge*edge*.5*uOver)*a,a*.85);
+    // Behind the pair: the hush, in the colour of sleep.
+    float hush=uTurned*smoothstep(-.35,-.95,along)*smoothstep(uAim.z*.75,0.,r)*smoothstep(1.5,5.,r)*uAim.w*(1.-uOver*.6);
+    c+=vec4(vec3(.42,.80,.95)*hush*.5,hush*.42)*(1.-c.a);
+  }
+  if(uFloor.w>.003){
+    vec2 d=vAt-uFloor.xy; float r=length(d), tile=uFloor.z/2.6; mat2 m=mat2(.8,.6,-.6,.8); vec2 q=m*d/tile, id=floor(q), f=abs(fract(q)-.5);
+    float on=hash(id+floor(uClock*(1.-uStill)*2.4)*7.), gap=smoothstep(.49,.43,max(f.x,f.y)), disc=smoothstep(uFloor.z,uFloor.z-tile*.12,r);
+    vec3 lit=on<.34?vec3(1.,.70,.12):on<.62?vec3(.98,.17,.48):on<.8?vec3(1.,.95,.86):vec3(.42,.20,.62);
+    float a=disc*uFloor.w, rim=smoothstep(tile*.34,0.,abs(r-uFloor.z))*uFloor.w;
+    vec4 t=vec4(lit*gap*(.62+.38*uBass)*a,a*.95); t=mix(t,vec4(1.,.78,.35,1.)*rim,rim);
+    c=t+c*(1.-t.a);
+  }
+  o=c;
+}`;

@@ -25,7 +25,7 @@ function multiply(a: ArrayLike<number>, b: ArrayLike<number>): M4 {
 }
 
 /** Something solid to draw this frame. Its height is in screen pixels, or metres if that is bigger. */
-export interface Solid { kind: Kind; x: number; y: number; lift: number; tall: number; least: number; wide: number; high: number; yaw: number; roll: number; cone: number; alpha: number }
+export interface Solid { kind: Kind; x: number; y: number; lift: number; tall: number; least: number; wide: number; high: number; yaw: number; roll: number; cone: number; alpha: number; /** Moved forward along the way it faces, in its own heights. */ shift?: number }
 const MANY = 72;
 
 interface Part { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; count: number }
@@ -57,6 +57,10 @@ export class CityLayer implements CustomLayerInterface {
   /** 0 lies the waves flat on the street, 1 stands them up. */
   relief = 0;
   private haze = 0;
+  /** Which way the bass is sent, in metres and degrees from north. `turned` goes from a circle (0) to a heart (1). */
+  readonly aim = { x: 0, y: 0, heading: 0, turned: 0, size: 60, show: 0 };
+  /** The dance floor, in metres. */
+  readonly floor = { x: 0, y: 0, r: 5, show: 0 };
   /** How tall the waves stand: the speaker's size and the fader together. */
   loud = 1;
   /** The middle of the patch of waves that stands up, in metres. */
@@ -122,7 +126,7 @@ export class CityLayer implements CustomLayerInterface {
   /** Hands every shader to the graphics driver at once, without waiting, so the first picture does not. */
   private prepare() {
     const { gl } = this;
-    const all: [string, string, string][] = [['base', S.FLAT_VS, S.BASE_FS], ['ground', S.GROUND_VS, S.GROUND_FS], ['signs', S.SIGNS_VS, S.SIGNS_FS], ['beam', S.BEAM_VS, S.BEAM_FS], ['waves', S.FLAT_VS, S.WAVES_FS], ['homes', S.HOMES_VS, S.HOMES_FS], ['solid', S.SOLID_VS, S.SOLID_FS], ['swell', S.SWELL_VS, S.SWELL_FS], ['zzz', S.ZZZ_VS, S.ZZZ_FS], ['sprites', S.SPRITES_VS, S.SPRITES_FS]];
+    const all: [string, string, string][] = [['base', S.FLAT_VS, S.BASE_FS], ['ground', S.GROUND_VS, S.GROUND_FS], ['signs', S.SIGNS_VS, S.SIGNS_FS], ['beam', S.BEAM_VS, S.BEAM_FS], ['waves', S.FLAT_VS, S.WAVES_FS], ['aim', S.FLAT_VS, S.AIM_FS], ['homes', S.HOMES_VS, S.HOMES_FS], ['solid', S.SOLID_VS, S.SOLID_FS], ['swell', S.SWELL_VS, S.SWELL_FS], ['zzz', S.ZZZ_VS, S.ZZZ_FS], ['sprites', S.SPRITES_VS, S.SPRITES_FS]];
     for (const [name, vs, fs] of all) {
       const p = gl.createProgram()!;
       for (const [type, source] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]] as const) {
@@ -166,6 +170,9 @@ export class CityLayer implements CustomLayerInterface {
     }, this.screen[0] < 860 ? 34 : 64, carry && { x: carry.by.x * CELL, y: -carry.by.y * CELL });
     this.paintSigns(data);
     const v = this.values, old = carry && v.slice(), t = this.waves.time;
+    const was = this.latest.slice();
+    this.latest.fill(0);
+    if (carry) carry.from.forEach((j, i) => { if (j >= 0 && i < MAX_HOMES) this.latest[i] = was[j]!; });
     v.fill(-200);
     for (let i = 0; i < MAX_HOMES; i++) v[i * 4 + 2] = v[i * 4 + 3] = 1e6;
     if (carry && old) {
@@ -194,7 +201,7 @@ export class CityLayer implements CustomLayerInterface {
       v[i * 4 + 1] = level[i]!;
     }
     this.blend = 0;
-    this.dirty = true;
+    this.changed();
   }
 
   /** Everyone back to sleep. Each home wakes only when a new wave gets to it. */
@@ -207,6 +214,12 @@ export class CityLayer implements CustomLayerInterface {
     this.dirty = true;
   }
 
+  /** New numbers only show if somebody asks for a picture. */
+  private changed() {
+    this.dirty = true;
+    this.map?.triggerRepaint();
+  }
+
   /** Has any wave reached this home yet? */
   reached(i: number) {
     const t = this.waves.time;
@@ -217,7 +230,7 @@ export class CityLayer implements CustomLayerInterface {
   correct(began: number, delay: Float32Array) {
     const v = this.values, t = this.waves.time, n = Math.min(delay.length, MAX_HOMES);
     for (let i = 0; i < n; i++) if (this.latest[i] && v[i * 4 + 3]! > t) v[i * 4 + 3] = Math.max(t, began + delay[i]!);
-    this.dirty = true;
+    this.changed();
   }
 
   /** Tells every home when the kick that starts now will reach it. */
@@ -233,7 +246,7 @@ export class CityLayer implements CustomLayerInterface {
       this.latest[i] = 1;
       v[i * 4 + 3] = t + delay[i]!;
     }
-    this.dirty = true;
+    this.changed();
   }
 
   prerender(gl: WebGL2RenderingContext) {
@@ -297,6 +310,8 @@ export class CityLayer implements CustomLayerInterface {
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
 
+    this.field(false);
+
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.depthRange(0, 1);
@@ -346,6 +361,7 @@ export class CityLayer implements CustomLayerInterface {
       gl.drawArrays(gl.POINTS, 0, zzz.count);
       gl.depthMask(true);
     }
+    this.field(true);
     const stage = this.onStage();
     if (stage.length) {
       gl.disable(gl.DEPTH_TEST);
@@ -357,6 +373,29 @@ export class CityLayer implements CustomLayerInterface {
       this.draw(this.parts.sprites!);
     }
     gl.bindVertexArray(null);
+  }
+
+  /** The dance floor and the glow of the bass on the ground, then its outline once more over the rooftops, or the houses would hide it. */
+  private field(over: boolean) {
+    const { gl, aim, floor, view: v } = this, a = (aim.heading * Math.PI) / 180, heart = aim.show * (1 - this.relief), dance = over ? 0 : floor.show;
+    if (heart < 0.003 && dance < 0.003) return;
+    gl.disable(gl.DEPTH_TEST);
+    gl.enable(gl.BLEND);
+    this.use('aim');
+    gl.uniform1f(this.at('aim', 'uHalf'), 420);
+    gl.uniform4f(this.at('aim', 'uAim'), aim.x, aim.y, aim.size, heart);
+    gl.uniform2f(this.at('aim', 'uFace'), Math.sin(a), Math.cos(a));
+    gl.uniform1f(this.at('aim', 'uTurned'), aim.turned);
+    gl.uniform1f(this.at('aim', 'uOver'), Number(over));
+    // Pixels to metres where the floor lies. From high up it is drawn a little larger, or nobody would find it.
+    const pixel = Math.hypot(v[1]!, v[5]!, v[9]!) * this.screen[1] * 0.5, metre = Math.max(1, v[3]! * floor.x + v[7]! * floor.y + v[15]!) / pixel;
+    gl.uniform4f(this.at('aim', 'uFloor'), floor.x, floor.y, Math.max(floor.r, Math.min(floor.r * 2, metre * 24)), dance);
+    gl.uniform1f(this.at('aim', 'uPixel'), Math.max(1, v[3]! * aim.x + v[7]! * aim.y + v[15]!) / pixel);
+    gl.uniform1f(this.at('aim', 'uBass'), this.bass);
+    gl.uniform1f(this.at('aim', 'uClock'), this.clock);
+    gl.uniform1f(this.at('aim', 'uStill'), Number(this.still));
+    gl.bindVertexArray(this.empty);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
   /** A square sheet with `side` steps each way. Every corner is worked out once and shared by its six triangles. */
@@ -424,7 +463,8 @@ export class CityLayer implements CustomLayerInterface {
       // Pixels to metres at the depth where it stands.
       const metre = Math.max(1, v[3]! * s.x + v[7]! * s.y + v[15]!) / pixel;
       const size = Math.max(s.least, s.tall * metre);
-      this.put(s.kind, s.x, s.y, s.lift * metre, s.yaw, size * s.wide, size * s.high, 0, s.roll, 0, s.cone, s.alpha, 0);
+      const ahead = (s.shift ?? 0) * size;
+      this.put(s.kind, s.x + Math.cos(s.yaw) * ahead, s.y + Math.sin(s.yaw) * ahead, s.lift * metre, s.yaw, size * s.wide, size * s.high, 0, s.roll, 0, s.cone, s.alpha, 0);
     }
     // Seen from high up, traffic is drawn a little larger than life so it still reads as traffic.
     const centre = Math.max(1, v[15]!) / pixel, swell = Math.min(1.7, Math.max(1.05, centre * 2.3));
