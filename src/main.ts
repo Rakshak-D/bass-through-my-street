@@ -26,7 +26,7 @@ import type { Laid } from './sim/engine';
 import { onRoad, roadName } from './sim/road';
 import { turned as around, type Heading } from './sim/rig';
 import { DT, Stopped, Unsupported } from './sim/solver';
-import { Street, turnDown, type Floor, type Reading, FLOOR_R } from './sim/street';
+import { Street, judge, turnDown, type Floor, type Reading, FLOOR_R } from './sim/street';
 import { Way } from './sim/way';
 import { floorChange, floorSays, steps, type Setup } from './steps';
 import { Thinker } from './thinker';
@@ -135,7 +135,7 @@ function ready() {
   const b = $<HTMLButtonElement>('start');
   if (!b.disabled) return;
   b.disabled = false;
-  b.querySelector('span')!.textContent = 'Drop the bass';
+  b.querySelector('span')!.textContent = neighbour ? 'Tap for sound' : 'Drop the bass';
 }
 let opening = 0;
 let openedAt = 0;
@@ -217,6 +217,7 @@ async function visitStreet(center: LngLat, place: string, wish: Wish): Promise<b
   if (wish.home && state) {
     const i = state.street.nearestBuilding(wish.home);
     if (i !== null) visit(i);
+    else { neighbour = false; document.body.classList.remove('next-door'); }
   }
   showDare();
   return true;
@@ -456,6 +457,7 @@ const fader = new Fader($('fader'), (_, byHand) => {
 function forgetAnswer() {
   if (state) state.before = state.after = null;
   $('answer').hidden = $('result').hidden = true;
+  $('result').classList.remove('ending');
   $('acts').hidden = false;
   document.body.classList.remove('has-result');
 }
@@ -1292,6 +1294,7 @@ async function power(next: boolean) {
   // Pictures do not wait for a browser that is still deciding about sound.
   await Promise.race([music(), new Promise((r) => setTimeout(r, 350))]);
   if (!on || !state) return;
+  if (neighbour && !nextDoor) nextDoor = window.setTimeout(() => void betterPlan(), 6500);
   if (!driving && !dragging) {
     const cell = { x: Math.round(at.x), y: Math.round(at.y) };
     city.waves.reset(cell);
@@ -1301,6 +1304,101 @@ async function power(next: boolean) {
   refresh();
   map.triggerRepaint();
 }
+/** The neighbour has heard the party through their wall. Now the app looks for a plan that lets them sleep. */
+let nextDoor = 0;
+async function betterPlan() {
+  const s = state;
+  if (!s || s.home === null || !on || seeking || s.before) return;
+  if (heard(s.home) < SLEEP_LIMIT) return say('You could sleep through this. They planned it well.', 7000);
+  say('That is their party in your bedroom. Finding them a better plan…', 5000);
+  await letThemSleep();
+}
+
+/** Where the story's party should stand: what "Save their sleep" answers on this street. The engine still works out every number. */
+const STORY = { speaker: [77.64126, 12.97174] as LngLat, heading: 2.5 };
+async function story() {
+  if (document.body.classList.contains('story')) return;
+  truth.close();
+  sheet(false);
+  const { tell } = await import('./story');
+  await tell({
+    async set() {
+      neighbour = false;
+      document.body.classList.remove('next-door');
+      if (on) await power(false);
+      fader.set(0);
+      cast.nudge = null;
+      const fresh = !started && !link && state?.place === DEMOS[0]!.name && state.home === null && !state.placed;
+      if (!fresh && !(await open(DEMOS[0]!.center, DEMOS[0]!.name, { size: 'dj' }))) return false;
+      // The full waves may still be running on a slow phone.
+      for (let i = 0; i < 300 && !state?.reading; i++) await new Promise((r) => setTimeout(r, 100));
+      return !!state?.reading;
+    },
+    tick: (last) => void sound.tick(last).catch(() => undefined),
+    async play() { await power(true); clearTimeout(coached); cast.coach = false; Object.assign(taught, { drive: true, visit: true }); },
+    before: setupNow,
+    async after() {
+      const s = state!, before = setupNow(), cell = s.street.stand(STORY.speaker)!, reading = await thinker.listen(s.id, cell, STORY.heading);
+      const v = judge(before.reading, s.street.floorLevel(before.reading, before.floor), reading, s.street.floorLevel(reading, before.floor), { protect: -1, size: s.size, trim: 0, pane: 'open', floor: before.floor });
+      return { reading, floor: before.floor, lift: v.lift, bass: -v.down };
+    },
+    bedroom(before, after) {
+      const s = state!, was = before.reading.level.map((l) => inRoom(l, s.size, 'open')), is = after.reading.level.map((l) => inRoom(l, s.size, 'open') + after.lift + after.bass);
+      let best = 0, most = -Infinity;
+      was.forEach((l, i) => { const v = l < SLEEP_LIMIT + 1.5 ? -99 : Math.min(l, 78) - (is[i]! > SLEEP_LIMIT - 2 ? 50 : 0) - is[i]!; if (v > most) { most = v; best = i; } });
+      return best;
+    },
+    awake: (x) => state!.street.awake(x.reading, state!.size, x.bass + x.lift),
+    visit, leave: () => leaveHome(), close: () => frameParty(), present,
+    async sweep(ms) {
+      const s = state!, box = s.street.lngLat(s.reading!.speaker), t0 = performance.now();
+      if (calmMotion) return;
+      auditioning = true;
+      cast.ghost = box;
+      cast.ghostHeading = 160;
+      await new Promise<void>((done) => { const turnIt = () => { const t = (performance.now() - t0) / ms; if (t >= 1 || !document.body.classList.contains('story')) return done(); cast.ghostHeading = 160 + 340 * t * t * (3 - 2 * t); requestAnimationFrame(turnIt); }; turnIt(); });
+      cast.ghost = null;
+      auditioning = false;
+    },
+    finish(before, after) {
+      cast.ghost = null;
+      auditioning = false;
+      if (state?.home != null) leaveHome();
+      if (!started || !before || !after || !state) return;
+      Object.assign(state, { before, after });
+      report(null);
+      $('result').classList.add('ending');
+      writeLink();
+    },
+  }, $('story'));
+}
+$('watch').addEventListener('click', () => void story());
+$('story-too').addEventListener('click', () => void story());
+
+/** A real tone, a real phone and differences only. */
+let picking: ((at: LngLat | null) => void) | null = null;
+let unprobe: (() => void) | null = null;
+$('real').addEventListener('click', async () => {
+  sheet(false);
+  forgetAnswer();
+  leaveHome();
+  const { realCheck } = await import('./mic');
+  unprobe?.();
+  document.body.classList.add('has-result', 'probing');
+  unprobe = realCheck($('probe'), {
+    expected(p) {
+      const s = state, c = s && toCell(s.street.frame, p);
+      if (!s?.reading || !c || !inside(c, 8) || s.street.buildingAt(p) !== null) return null;
+      const db = s.street.floorLevel(s.reading, { x: c.x, y: c.y, r: 5 });
+      return db > -110 ? db : null;
+    },
+    floor: () => toLngLat(state!.street.frame, state!.floor),
+    pick: () => new Promise((ok) => { picking?.(null); picking = ok; }),
+    async hush() { if (on) await power(false); },
+    closed() { picking?.(null); picking = null; unprobe = null; document.body.classList.remove('has-result', 'probing'); },
+  });
+});
+
 /** Starts the tune. If the browser holds it back the show goes on, and one tap brings the sound. */
 async function music() {
   const slow = setTimeout(() => { if (on && !sound.playing) held(true); }, 900);
@@ -1589,6 +1687,7 @@ steering.onMiddle = () => {
 
 const typing = (e: Event) => (e.target as Element).closest?.('input:not([type=file]), dialog');
 addEventListener('keydown', (e) => {
+  if (document.body.classList.contains('story')) return;
   if (typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
   if (lookout.up) { if (e.key === 'Escape' || e.code === 'KeyV') { e.preventDefault(); return void comeDown(); } if (e.code !== 'Space' && !'-=+'.includes(e.key)) return; }
   if (steering.key(e.code, true)) { e.preventDefault(); map.triggerRepaint(); return; }
@@ -1602,6 +1701,7 @@ addEventListener('keydown', (e) => {
   else if (e.code === 'KeyO' && state?.home != null) $('window').click();
   else if (e.key === 'Escape') {
     if (outline) stopDrawing();
+    else if (unprobe) unprobe();
     else if (!$('sheet').hidden) sheet(false);
     else if (!$('result').hidden) forgetAnswer();
     else if (state?.home != null) leaveHome(true);
@@ -1619,6 +1719,8 @@ map.on('click', (e: MapMouseEvent) => {
   }
   // The second half of a double press on the start button is not a visit.
   if (performance.now() - startedAt < 450) return;
+  if (picking) { const ok = picking; picking = null; return ok([e.lngLat.lng, e.lngLat.lat]); }
+  if (document.body.classList.contains('story')) return;
   const i = city.homeNear(e.point.x, e.point.y, s.street.scene, touching ? 18 : 0);
   if (i !== null) return visit(i);
   if (s.home !== null) return leaveHome(true);
@@ -1698,6 +1800,8 @@ map.once('style.load', () => {
   cast.coach = false;
   if (link?.bass) fader.set(link.bass);
   neighbour = !!link?.neighbour;
+  document.body.classList.toggle('next-door', neighbour);
+  if (neighbour) document.querySelector('.lede')!.textContent = 'This is your bedroom when their party starts.';
   cast.size = link?.size ?? 'dj';
   void document.fonts.load('650 27px "Anek Latin Variable"', 'Ag').catch(() => undefined).then(() => open(first, link?.place ?? DEMOS[0]!.name, link ?? {})).catch(fatal);
   // Nothing after this long means nothing is coming.
@@ -1706,4 +1810,4 @@ map.once('style.load', () => {
 // The credit folds behind its (i) button on small screens instead of covering the map.
 if (small()) setTimeout(() => document.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'), 2500);
 
-if (import.meta.env.DEV) Object.assign(window, { app: { letThemSleep, settle, setupNow, present, map, city, sound, visit, climb, comeDown, lookout, thinker, power, fader, get on() { return on; }, get state() { return state; }, get at() { return at; } } });
+if (import.meta.env.DEV) Object.assign(window, { app: { story, letThemSleep, settle, setupNow, present, map, city, sound, visit, climb, comeDown, lookout, thinker, power, fader, get on() { return on; }, get state() { return state; }, get at() { return at; } } });

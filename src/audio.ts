@@ -124,6 +124,16 @@ export class Sound {
     } catch { if (!document.hidden && this.wanted) this.onHeld(true); }
   }
 
+  /** One tick of a countdown. The last one is higher. */
+  async tick(last: boolean) {
+    const ctx = await this.ready(), at = ctx.currentTime, o = new OscillatorNode(ctx, { type: 'triangle', frequency: last ? 988 : 659 }), g = new GainNode(ctx, { gain: 0 });
+    g.gain.setValueAtTime(0.28, at);
+    g.gain.exponentialRampToValueAtTime(0.001, at + 0.32);
+    o.connect(g).connect(this.master);
+    o.start(at);
+    o.stop(at + 0.34);
+  }
+
   /** Lets the sound out if the browser was holding it back. */
   nudge() {
     if (!this.ctx || this.ctx.state === 'running') return;
