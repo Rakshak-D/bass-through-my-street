@@ -1,11 +1,13 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { CELL, N, makeFrame, metres, toCell, toLngLat, type LngLat } from '../src/sim/geo';
 import { facades, nearestOpen, rasterise } from '../src/sim/raster';
 import { relativeLevel, rooftopLoss, streetLoss } from '../src/sim/level';
-import { tilesAround } from '../src/data/tiles';
+import { decode, tilesAround, type StreetData } from '../src/data/tiles';
+import { buildCity } from '../src/city/mesh';
 import { parseCoordinates } from '../src/data/places';
 import { homeGainDb } from '../src/audio';
-import { choose } from '../src/sim/street';
+import { Street, choose } from '../src/sim/street';
 import { bandOf, inRoom } from '../src/sim/loudness';
 
 const frame = makeFrame([77.6412, 12.9719]);
@@ -89,6 +91,35 @@ describe('plain words', () => {
     expect(bandOf(inRoom(-10, 'wedding', 'open')).key).toBe('shake');
     expect(bandOf(inRoom(-70, 'party', 'closed')).key).toBe('calm');
     expect(inRoom(-30, 'dj', 'closed')).toBeLessThan(inRoom(-30, 'dj', 'open'));
+  });
+});
+
+describe('real map tiles', () => {
+  const center: LngLat = [77.6412, 12.9719];
+  const data: StreetData = { center, buildings: [], neighbours: [], flat: [], green: [], water: [], roads: [], names: [], quiet: [] };
+  for (const { x, y } of tilesAround(center, 1000)) decode(new Uint8Array(readFileSync(`public/tiles/${x}-${y}.bin`)), x, y, data);
+  const far = (p: LngLat) => Math.max(Math.abs(p[0] - center[0]) * 111_320 * Math.cos((center[1] * Math.PI) / 180), Math.abs(p[1] - center[1]) * 110_574);
+
+  it('keeps only homes that reach the square, even when one feature holds a whole tile of them', () => {
+    expect(data.buildings.length).toBeGreaterThan(400);
+    expect(data.buildings.length).toBeLessThan(1200);
+    for (const b of data.buildings) expect(Math.min(...b.rings[0]!.map(far))).toBeLessThan(290);
+  });
+
+  it('builds a finite mesh for the graphics card', () => {
+    const mesh = buildCity(data, data.buildings);
+    for (const part of [mesh.homes, mesh.ground, mesh.zzz]) {
+      expect(part.count).toBeGreaterThan(100);
+      expect(part.vertices.every(Number.isFinite)).toBe(true);
+    }
+    expect(mesh.zzz.count).toBe(data.buildings.length);
+  });
+
+  it('guesses close enough to the direction of travel while rolling', () => {
+    const street = new Street(center, data.buildings);
+    const near = street.guess({ x: 384, y: 384 }), far = street.guess({ x: 80, y: 80 });
+    const middle = street.nearestBuilding(center)!;
+    expect(near.level[middle]!).toBeGreaterThan(far.level[middle]! + 10);
   });
 });
 

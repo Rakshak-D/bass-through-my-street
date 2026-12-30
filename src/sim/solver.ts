@@ -13,7 +13,7 @@ void main(){ vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2); gl_Position=vec4(p*2
 
 const STEP = `#version 300 es
 precision highp float; precision highp sampler2D;
-uniform sampler2D uState,uTrace,uWall; uniform vec2 uSource; uniform float uKick,uTime;
+uniform sampler2D uState,uTrace,uWall; uniform vec2 uSource; uniform float uKick,uTime,uFadeTrace,uBegan;
 layout(location=0) out vec4 oState; layout(location=1) out vec4 oTrace;
 const float K=${COURANT2.toFixed(8)}, B=${(Math.sqrt(COURANT2) * WALL_ADMITTANCE * 0.5).toFixed(8)};
 float pick(ivec2 q,float p,inout float walls){
@@ -31,8 +31,11 @@ void main(){
   float next=(2.*s.r-(1.-b)*s.g*sponge+K*lap)/(1.+b)*sponge;
   vec2 d=vec2(q)-uSource; next+=uKick*exp(-dot(d,d)*.5);
   oState=vec4(next,s.r,0,1);
-  float arrived=(trace.g==0.&&abs(next)>.004)?uTime:trace.g;
-  oTrace=vec4(trace.r+next*next,arrived,0,1);
+  // A repeat kick lights a cell again only when it could really have got there, not on a stray echo.
+  float need=length(d)*${(CELL / SOUND_SPEED).toFixed(8)}, spent=uTime-uBegan;
+  bool fresh=trace.g==0.||(uFadeTrace<1.&&trace.g<uBegan&&spent>need*.95&&spent<need*1.5+.02);
+  float arrived=(fresh&&abs(next)>.004)?uTime:trace.g;
+  oTrace=vec4(trace.r*uFadeTrace+next*next,arrived,0,1);
 }`;
 
 const SHOW = `#version 300 es
@@ -40,7 +43,7 @@ precision highp float; precision highp sampler2D;
 uniform sampler2D uState,uTrace,uWall; uniform float uGain,uFade,uTime; uniform vec2 uSource; out vec4 o;
 float at(ivec2 q){ return texelFetch(uState,clamp(q,ivec2(0),ivec2(${N - 1})),0).r; }
 void main(){
-  ivec2 q=ivec2(gl_FragCoord.xy); q.y=${N - 1}-q.y;
+  ivec2 q=ivec2(gl_FragCoord.xy);
   if(texelFetch(uWall,q,0).r>.5){ o=vec4(0); return; }
   float near=(at(q+ivec2(2,0))+at(q-ivec2(2,0))+at(q+ivec2(0,2))+at(q-ivec2(0,2)))*.25;
   float far=length(vec2(q)-uSource)*${CELL};
@@ -65,7 +68,11 @@ export class Unsupported extends Error {}
  * Row 0 of every buffer is north, matching the raster.
  */
 export class WaveSolver {
-  readonly canvas: HTMLCanvasElement;
+  /** The finished picture, row 0 north, ready to lay on the street. */
+  readonly picture: WebGLTexture;
+  private pictureFbo: WebGLFramebuffer;
+  private vao: WebGLVertexArrayObject;
+  private began = 0;
   private gl: WebGL2RenderingContext;
   private step: WebGLProgram;
   private show: WebGLProgram;
@@ -77,23 +84,23 @@ export class WaveSolver {
   private source: Cell = { x: N / 2, y: N / 2 };
   steps = 0;
 
-  constructor() {
-    this.canvas = document.createElement('canvas');
-    this.canvas.width = this.canvas.height = N;
-    const gl = this.canvas.getContext('webgl2', {
-      antialias: false, depth: false, premultipliedAlpha: true, preserveDrawingBuffer: true,
-      powerPreference: 'high-performance',
-    });
+  /** Pass the map's own context to draw without copying pixels between contexts. */
+  constructor(shared?: WebGL2RenderingContext, private live = false) {
+    const own = document.createElement('canvas');
+    own.width = own.height = 1;
+    const gl = shared ?? own.getContext('webgl2', { antialias: false, depth: false, powerPreference: 'high-performance' });
     if (!gl) throw new Unsupported('This browser has no WebGL2.');
-    if (!gl.getExtension('EXT_color_buffer_float'))
+    const full = !!gl.getExtension('EXT_color_buffer_float');
+    if (!full && !gl.getExtension('EXT_color_buffer_half_float'))
       throw new Unsupported('This graphics card cannot store decimal pixels.');
+    const [store, kind] = full ? [gl.RG32F, gl.FLOAT] : [gl.RG16F, gl.HALF_FLOAT];
     this.gl = gl;
     this.step = this.program(STEP);
     this.show = this.program(SHOW);
     this.wall = this.texture(gl.R8, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(N * N));
     for (let i = 0; i < 2; i++) {
-      const state = this.texture(gl.RG32F, gl.RG, gl.FLOAT, null);
-      const trace = this.texture(gl.RG32F, gl.RG, gl.FLOAT, null);
+      const state = this.texture(store, gl.RG, kind, null);
+      const trace = this.texture(store, gl.RG, kind, null);
       const fbo = gl.createFramebuffer()!;
       gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, state, 0);
@@ -104,8 +111,22 @@ export class WaveSolver {
       this.sides.push({ state, trace, fbo });
     }
     this.readFbo = gl.createFramebuffer()!;
-    gl.bindVertexArray(gl.createVertexArray());
+    this.vao = gl.createVertexArray()!;
+    this.picture = this.texture(gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.LINEAR);
+    this.pictureFbo = gl.createFramebuffer()!;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.pictureFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.picture, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  /** A shared context arrives in any state, so set everything these passes rely on. */
+  private claim() {
+    const { gl } = this;
+    gl.bindVertexArray(this.vao);
     gl.viewport(0, 0, N, N);
+    gl.colorMask(true, true, true, true);
+    for (const c of [gl.BLEND, gl.DEPTH_TEST, gl.STENCIL_TEST, gl.SCISSOR_TEST, gl.CULL_FACE]) gl.disable(c);
   }
 
   setWalls(ids: Int32Array) {
@@ -113,7 +134,7 @@ export class WaveSolver {
     const mask = new Uint8Array(N * N);
     for (let i = 0; i < mask.length; i++) mask[i] = ids[i] ? 255 : 0;
     gl.bindTexture(gl.TEXTURE_2D, this.wall);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    this.plainPixels();
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, N, N, gl.RED, gl.UNSIGNED_BYTE, mask);
   }
 
@@ -121,12 +142,26 @@ export class WaveSolver {
   reset(source: Cell) {
     const { gl } = this;
     this.source = source;
-    this.steps = 0;
+    this.began = this.time;
+    this.claim();
     for (const side of this.sides) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, side.fbo);
       gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 0]);
       gl.clearBufferfv(gl.COLOR, 1, [0, 0, 0, 0]);
     }
+  }
+
+  /** Another kick, without silencing the waves already on their way. */
+  kick(source: Cell) {
+    this.source = source;
+    this.began = this.time;
+  }
+
+  private plainPixels() {
+    const { gl } = this;
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
   }
 
   get time() {
@@ -135,7 +170,10 @@ export class WaveSolver {
 
   advance(count: number) {
     const { gl } = this;
+    this.claim();
     gl.useProgram(this.step);
+    gl.uniform1f(this.at(this.step, 'uFadeTrace'), this.live ? 0.9975 : 1);
+    gl.uniform1f(this.at(this.step, 'uBegan'), this.began);
     gl.uniform1i(this.at(this.step, 'uState'), 0);
     gl.uniform1i(this.at(this.step, 'uTrace'), 1);
     gl.uniform1i(this.at(this.step, 'uWall'), 2);
@@ -147,7 +185,7 @@ export class WaveSolver {
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.sides[this.turn]!.fbo);
       this.bind(0, from.state);
       this.bind(1, from.trace);
-      const a = (Math.PI * KICK_HZ * (this.time - 1.4 / KICK_HZ)) ** 2;
+      const a = (Math.PI * KICK_HZ * (this.time - this.began - 1.4 / KICK_HZ)) ** 2;
       gl.uniform1f(this.at(this.step, 'uKick'), a < 40 ? (1 - 2 * a) * Math.exp(-a) * 0.5 : 0);
       gl.uniform1f(this.at(this.step, 'uTime'), this.time + DT);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -158,13 +196,21 @@ export class WaveSolver {
   /** The same work in small bites, so slow phones stay responsive. */
   async advanceGently(count: number) {
     const { gl } = this;
-    for (let left = count; left > 0; left -= 120) {
-      this.advance(Math.min(120, left));
+    let bite = 32;
+    for (let left = count; left > 0; ) {
+      const n = Math.min(bite, left);
+      const t = performance.now();
+      this.advance(n);
+      left -= n;
       const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       gl.flush();
       if (!fence) continue;
       while (gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED) await new Promise((r) => setTimeout(r, 0));
       gl.deleteSync(fence);
+      // Leave room for the map to draw between bites, whatever the graphics chip.
+      const took = performance.now() - t;
+      // The map's own frame is part of the wait, so tiny bites would only crawl.
+      bite = took < 16 ? Math.min(192, bite * 2) : took > 45 ? Math.max(24, bite >> 1) : bite;
       if (gl.isContextLost()) throw new Unsupported('The graphics card stopped responding.');
     }
   }
@@ -172,7 +218,8 @@ export class WaveSolver {
   draw(fade = 1) {
     const { gl } = this;
     const side = this.sides[this.turn]!;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.claim();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.pictureFbo);
     gl.useProgram(this.show);
     this.bind(0, side.state);
     this.bind(1, side.trace);
@@ -194,7 +241,7 @@ export class WaveSolver {
     const arrival = new Float32Array(N * N);
     for (let i = 0; i < N * N; i++) {
       energy[i] = raw[i * 4]!;
-      arrival[i] = raw[i * 4 + 1]!;
+      arrival[i] = raw[i * 4 + 1]! ? raw[i * 4 + 1]! - this.began : 0;
     }
     return { energy, arrival };
   }
@@ -224,7 +271,7 @@ export class WaveSolver {
     const { gl } = this;
     const tex = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    this.plainPixels();
     gl.texImage2D(gl.TEXTURE_2D, 0, internal, N, N, 0, format, type, data);
     for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.NEAREST);
     for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE);

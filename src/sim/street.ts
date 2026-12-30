@@ -19,8 +19,6 @@ export interface Suggestion {
   reading: Reading;
   /** dB of bass taken away from the protected building. */
   quieter: number;
-  /** The same for walking the same distance directly away. */
-  walkingAway: number;
   moved: number;
   awakeBefore: number;
   awakeAfter: number;
@@ -36,6 +34,7 @@ export class Street {
   readonly frame: Frame;
   readonly scene: Scene;
   readonly centres: LngLat[];
+  private middles: Cell[];
   private windows: Int32Array[];
   private static openAir = 0;
 
@@ -50,6 +49,7 @@ export class Street {
       for (let i = 0; i < n; i++) { x += ring[i]![0]; y += ring[i]![1]; }
       return [x / n, y / n];
     });
+    this.middles = this.centres.map((c) => toCell(this.frame, c));
   }
 
   /** The closest place a speaker could really stand, or null outside the square. */
@@ -134,6 +134,31 @@ export class Street {
     return { speaker, level, arrival: first };
   }
 
+  /** A fast guess for slow phones while the speaker is moving, fitted to 12 full wave runs. */
+  guess(at: Cell): Reading {
+    const { ids, heights, buildings } = this.scene;
+    const from = Math.round(at.y) * N + Math.round(at.x);
+    const level = new Float32Array(buildings.length);
+    const arrival = new Float32Array(buildings.length);
+    buildings.forEach((b, i) => {
+      const c = this.middles[i]!;
+      const d = Math.max(2, metres(at, c) - 10);
+      const to = inside(c) ? Math.floor(c.y) * N + Math.floor(c.x) : -1;
+      const roof = to < 0 ? 18 : rooftopLoss(heights, ids, from, to, SPEAKER_HEIGHT, earHeight(b.height), i + 1, N, 7);
+      level[i] = relativeLevel(d, Math.min(roof, 2 + d * 0.03), Infinity);
+      arrival[i] = d / SOUND_SPEED;
+    });
+    return { speaker: { x: Math.round(at.x), y: Math.round(at.y) }, level, arrival };
+  }
+
+  /** Can a speaker roll here? */
+  clear(x: number, y: number, room = 2) {
+    const cx = Math.round(x), cy = Math.round(y);
+    for (let dy = -room; dy <= room; dy++)
+      for (let dx = -room; dx <= room; dx++) if (this.scene.ids[(cy + dy) * N + cx + dx] !== 0) return false;
+    return true;
+  }
+
   awake(reading: Reading, size: SpeakerSize) {
     let n = 0;
     for (const l of reading.level) if (inRoom(l, size, 'open') >= SLEEP_LIMIT) n++;
@@ -146,7 +171,7 @@ export class Street {
    * ways. The best few are then run forwards, so the answer never just dumps
    * the noise on somebody else.
    */
-  async kinderSpot(solver: WaveSolver, now: Reading, protect: number, size: SpeakerSize, reach = 45): Promise<Suggestion | null> {
+  async kinderSpot(solver: WaveSolver, now: Reading, protect: number, size: SpeakerSize, onTry: (spot: Cell) => void = () => {}, reach = 45): Promise<Suggestion | null> {
     const cells = this.windows[protect]!;
     if (!cells.length) return null;
     const openAir = await this.calibrate(solver);
@@ -180,25 +205,18 @@ export class Street {
     }
     const awakeBefore = this.awake(now, size);
     const options: Suggestion[] = [];
-    for (const cell of shortlist) {
+    const began = performance.now();
+    for (const [tried, cell] of shortlist.entries()) {
+      // The list is best first, so a slow phone can stop early with a good answer.
+      const spent = performance.now() - began;
+      if (tried >= 3 && (spent > 12_000 || (spent > 4000 && choose(options)))) break;
+      onTry(cell);
       const reading = await this.listen(solver, cell);
       const quieter = now.level[protect]! - reading.level[protect]!;
       if (quieter >= 2)
-        options.push({ reading, quieter, walkingAway: 0, moved: metres(cell, now.speaker), awakeBefore, awakeAfter: this.awake(reading, size) });
+        options.push({ reading, quieter, moved: metres(cell, now.speaker), awakeBefore, awakeAfter: this.awake(reading, size) });
     }
-    const best = choose(options);
-    if (best) {
-      const away = this.straightAway(now.speaker, window, best.moved);
-      if (away) best.walkingAway = now.level[protect]! - (await this.listen(solver, away)).level[protect]!;
-    }
-    return best;
-  }
-
-  private straightAway(from: Cell, threat: Cell, distance: number): Cell | null {
-    const d = Math.max(1, Math.hypot(from.x - threat.x, from.y - threat.y));
-    const k = distance / CELL / d;
-    const c = { x: from.x + (from.x - threat.x) * k, y: from.y + (from.y - threat.y) * k };
-    return inside(c, 10) ? nearestOpen(this.scene, c.x, c.y) : null;
+    return choose(options);
   }
 
   /** At least six clear metres, so it is a street and not a gap between two houses. */

@@ -1,20 +1,23 @@
-// Saves the demo streets into public/places so the first screen works even if the map service is down.
+// Saves the map tiles for the demo streets, so the first screen works even if the map service is down.
 // Usage: npm run places
 import { createServer } from 'vite';
-import { writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 
 const vite = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
-const { loadStreet } = await vite.ssrLoadModule('/src/data/tiles.ts');
+const { tilesAround, CITY_M } = await vite.ssrLoadModule('/src/data/tiles.ts');
 const { DEMOS } = await vite.ssrLoadModule('/src/data/places.ts');
-const round = (p) => p.map((v) => +v.toFixed(6));
-for (const d of DEMOS) {
-  const s = await loadStreet(d.center);
-  const out = {
-    center: d.center,
-    buildings: s.buildings.map((b) => ({ height: b.height, rings: b.rings.map((r) => r.map(round)) })),
-    quiet: s.quiet.map((q) => ({ ...q, at: round(q.at) })),
-  };
-  await writeFile(`public/places/${d.id}.json`, JSON.stringify(out));
-  console.log(d.id, out.buildings.length, 'buildings', out.quiet.length, 'quiet places');
-}
 await vite.close();
+
+const { tiles } = await (await fetch('https://tiles.openfreemap.org/planet')).json();
+const wanted = new Set(DEMOS.flatMap((d) => tilesAround(d.center, CITY_M).map(({ x, y }) => `${x}-${y}`)));
+await rm('public/tiles', { recursive: true, force: true });
+await mkdir('public/tiles', { recursive: true });
+for (const key of wanted) {
+  const [x, y] = key.split('-');
+  const r = await fetch(tiles[0].replace('{z}', '14').replace('{x}', x).replace('{y}', y));
+  if (!r.ok) throw new Error(`${key} answered ${r.status}`);
+  const bytes = Buffer.from(await r.arrayBuffer());
+  await writeFile(`public/tiles/${key}.bin`, bytes);
+  console.log(key, Math.round(bytes.length / 1024), 'KB');
+}
+await writeFile('public/tiles/index.json', JSON.stringify([...wanted]));

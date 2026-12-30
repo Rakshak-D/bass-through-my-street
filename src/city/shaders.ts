@@ -1,0 +1,167 @@
+import { SIZE_M } from '../sim/geo';
+import { HEAT } from '../heat';
+
+const rgb = (hex: string) => `vec3(${[1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255).toFixed(4)).join()})`;
+const NIGHT = rgb('#1b1140');
+const heat = `vec3 heat(float db){ vec3 c=${rgb(HEAT[0]![1])};
+${HEAT.slice(1).map(([db, hex], i) => `c=mix(c,${rgb(hex)},clamp((db-${HEAT[i]![0]}.)/${db - HEAT[i]![0]}.,0.,1.));`).join('\n')}
+return c; }`;
+const HASH = 'float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }';
+/** r, g: loudness before and now. b, a: when the last kick and this kick arrive. */
+const HOME = `uniform sampler2D uHomes; uniform float uTime,uMix,uAdd,uStill;
+void home(float id,out float db,out float since){
+  vec4 h=texelFetch(uHomes,ivec2(int(id)%256,int(id)/256),0);
+  db=mix(h.r,h.g,uMix)+uAdd; since=uTime-h.a; if(since<0.) since=uTime-h.b; if(since<0.) since=99.;
+  if(uStill>.5) since=.7;
+}`;
+
+export const HOMES_VS = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos; layout(location=1) in vec3 aSide; layout(location=2) in vec3 aMeta;
+uniform mat4 uView; uniform float uPick,uHover,uRise;
+${HOME}
+${heat}
+out vec3 vColour; out vec4 vWall; flat out vec4 vHome; out float vFar;
+void main(){
+  float db=-99., since=99.; vec3 p=aPos;
+  if(aMeta.x>=0.) home(aMeta.x,db,since);
+  float loud=smoothstep(44.,86.,db);
+  // Bass lands: the building jumps, squashes and settles.
+  float hop=since<.62?loud*exp(-since*7.)*sin(since*34.):0.;
+  float awake=aMeta.x>=0.?smoothstep(57.,61.,db)*smoothstep(0.,.03,since):0.;
+  p.z*=(1.+hop*.42)*uRise;
+  if(aSide.z>1.5) p.z+=max(0.,hop)*3.2;
+  float shown=db+9.*exp(-since*26.)-11.*smoothstep(1.05,1.5,since);
+  vec3 c=aMeta.x>=0.?heat(shown):${rgb('#33276b')};
+  float light=dot(normalize(vec3(aSide.xy,.001)),normalize(vec2(-.45,.9)).xyy*vec3(1,1,0));
+  if(aSide.z<.5) c*=.62+.22*light+.10*smoothstep(0.,14.,aPos.z);
+  else if(aSide.z<1.5) c*=1.02+(aMeta.z-.5)*.14;
+  else c=mix(vec3(.07,.05,.16),c,.18)*(aSide.x==0.&&aSide.y==0.?1.9:1.1+.6*light);
+  float chosen=abs(aMeta.x-uPick)<.5&&aMeta.x>=0.?1.:0., over=abs(aMeta.x-uHover)<.5&&aMeta.x>=0.?1.:0.;
+  c=mix(c,vec3(1.),chosen*(aSide.z<.5?.10:.42)+over*.16);
+  vColour=c; vWall=vec4(aMeta.y,aPos.z,aSide.z,aMeta.z); vHome=vec4(awake,loud,aMeta.xz); vFar=length(aPos.xy);
+  gl_Position=uView*vec4(p,1.);
+}`;
+
+export const HOMES_FS = `#version 300 es
+precision highp float;
+in vec3 vColour; in vec4 vWall; flat in vec4 vHome; in float vFar; uniform float uClock; out vec4 o;
+${HASH}
+void main(){
+  vec3 c=vColour;
+  if(vWall.z<.5){
+    vec2 g=vec2(vWall.x/2.7,(vWall.y-.3)/3.), f=fract(g), cell=floor(g);
+    float blur=fwidth(g.x)+fwidth(g.y), clear=1.-smoothstep(.45,1.3,blur);
+    vec2 e=vec2(fwidth(g.x),fwidth(g.y))*.7+.01;
+    float pane=smoothstep(.24-e.x,.24+e.x,f.x)*(1.-smoothstep(.76-e.x,.76+e.x,f.x))*smoothstep(.26-e.y,.26+e.y,f.y)*(1.-smoothstep(.78-e.y,.78+e.y,f.y))*step(.2,vWall.y);
+    float r=hash(cell+vHome.w*vec2(371.,113.));
+    // A few night owls anyway. Everyone else is up once the bass gets in.
+    float lit=step(r,vHome.z<0.?.05:mix(.05,.92,vHome.x));
+    vec3 glass=mix(c*.55,vec3(1.,.86,.50),lit);
+    c=mix(c,glass,pane*clear)+vec3(1.,.8,.45)*vHome.x*(1.-clear)*.10;
+  }
+  float fog=smoothstep(330.,540.,vFar); c=mix(c,${NIGHT},fog*.88);
+  o=vec4(c,1.);
+}`;
+
+export const GROUND_VS = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos; layout(location=1) in vec4 aRoad;
+uniform mat4 uView; out vec4 vRoad; out vec2 vAt; flat out float vKind;
+void main(){ vRoad=aRoad; vAt=aPos.xy; vKind=aPos.z; gl_Position=uView*vec4(aPos.xy,0.,1.); }`;
+
+export const GROUND_FS = `#version 300 es
+precision highp float;
+in vec4 vRoad; in vec2 vAt; flat in float vKind; uniform float uClock,uStill,uDetail; out vec4 o;
+${HASH}
+void main(){
+  float far=length(vAt), a=1.; vec3 c=${rgb('#271a58')};
+  if(vKind<.5) c=${rgb('#291c5c')};
+  else if(vKind<1.5) c=${rgb('#1d2f5e')};
+  else if(vKind<2.5) c=${rgb('#17418a')}+.03*sin(vAt.x*.35+uClock*.8+sin(vAt.y*.22+uClock*.5)*2.);
+  else {
+    float w=abs(vRoad.z), v=vRoad.y, soft=fwidth(v)+.05;
+    a=1.-smoothstep(w*.5-soft,w*.5,abs(v));
+    c=vKind<3.5?${rgb('#33276e')}:vKind<4.5?${rgb('#453488')}:${rgb('#3a2c74')};
+    if(vKind>4.5) c=mix(c,${rgb('#6b58b0')},step(.55,fract(vRoad.x*.5)));
+    else if(vRoad.z>5.){
+      float u=vRoad.x, fine=1.-smoothstep(.25,1.1,fwidth(u)+fwidth(v));
+      if(vKind>3.5) c=mix(c,${rgb('#8f7fd0')},(1.-smoothstep(.10,.22+soft*.5,abs(v)))*step(.5,fract(u/9.))*.6*fine);
+      // Street lamps on alternate sides.
+      float n=floor(u/27.), s=mod(n,2.)*2.-1.; vec2 l=vec2((fract(u/27.)-.5)*27.,v-s*w*.42);
+      c+=vec3(1.,.66,.28)*exp(-dot(l,l)*.030)*.24+vec3(1.,.85,.6)*exp(-dot(l,l)*2.2)*.8;
+      if(uDetail>.5&&uStill<.5) for(int k=0;k<2;k++){
+        float d=k==0?1.:-1., gap=74., pos=(u*d-uClock*(vKind>3.5?11.:6.5)+vRoad.w*311.)/gap, cell=floor(pos);
+        if(hash(vec2(cell,vRoad.w*97.+float(k)))>(vKind>3.5?.42:.14)) continue;
+        vec2 q=vec2((fract(pos)-.5)*gap,(v-d*w*.23)); vec2 y=vec2(q.x,abs(q.y)-.62);
+        float body=smoothstep(2.3,2.0,abs(q.x))*smoothstep(1.05,.85,abs(q.y));
+        c=mix(c,vec3(.10,.07,.22),body*.85);
+        c+=vec3(1.,.93,.72)*(exp(-dot(y-vec2(2.1,0.),y-vec2(2.1,0.))*5.)*1.6+(q.x>2.?exp(-(q.x-2.)*.22-q.y*q.y*.9)*.42:0.));
+        c+=vec3(1.,.13,.22)*exp(-dot(y+vec2(2.1,0.),y+vec2(2.1,0.))*5.)*1.5;
+      }
+    }
+  }
+  a*=1.-smoothstep(620.,980.,far); o=vec4(c*a,a);
+}`;
+
+export const FLAT_VS = `#version 300 es
+precision highp float;
+uniform mat4 uView; uniform float uHalf; out vec2 vUv; out vec2 vAt;
+void main(){ vec2 c=vec2(gl_VertexID&1,gl_VertexID>>1&1); vUv=c; vAt=(c*2.-1.)*uHalf*vec2(1.,-1.); gl_Position=uView*vec4(vAt,.02,1.); }`;
+
+export const BASE_FS = `#version 300 es
+precision highp float; in vec2 vAt; out vec4 o;
+void main(){ float a=1.-smoothstep(500.,980.,length(vAt)); vec3 c=${rgb('#231650')}; o=vec4(c*a,a); }`;
+
+export const WAVES_FS = `#version 300 es
+precision highp float; in vec2 vUv; in vec2 vAt; uniform sampler2D uPicture; out vec4 o;
+void main(){ vec4 p=texture(uPicture,vUv); o=vec4(p.rgb*1.05,p.a*.92); }`;
+
+export const SIGNS_VS = `#version 300 es
+precision highp float;
+layout(location=0) in vec4 aPos; layout(location=1) in vec4 aUv;
+uniform mat4 uView; uniform vec2 uRight; out vec2 vUv;
+void main(){
+  vec2 d=vec2(cos(aUv.z),sin(aUv.z)); float flip=dot(d,uRight)<0.?-1.:1.; vec2 l=aPos.zw*flip;
+  vUv=aUv.xy; gl_Position=uView*vec4(aPos.xy+d*l.x+vec2(-d.y,d.x)*l.y,.03,1.);
+}`;
+export const SIGNS_FS = `#version 300 es
+precision highp float; in vec2 vUv; uniform sampler2D uSigns; out vec4 o;
+void main(){ float a=texture(uSigns,vUv).a*.72; o=vec4(vec3(.80,.73,1.)*a,a); }`;
+
+export const ZZZ_VS = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos; layout(location=1) in vec2 aWho;
+uniform mat4 uView; uniform float uClock,uPixel,uDetail;
+${HOME}
+flat out float vFace; out float vAlpha;
+void main(){
+  float db,since; home(aWho.x,db,since);
+  float up=smoothstep(59.5,60.5,db)*(since<90.?1.:0.);
+  float phase=fract(uClock*.22+aWho.y*7.), rise=uStill>.5?.4:phase;
+  vec3 p=aPos; float size;
+  if(up>.5){
+    vFace=db>75.?2.:1.; vAlpha=step(fract(aWho.y*13.7),uDetail>.5?.62:.4);
+    p.z+=4.5+(uStill>.5?0.:abs(sin(uClock*5.+aWho.y*20.))*1.6); size=7.4;
+  } else {
+    vFace=0.; vAlpha=step(fract(aWho.y*13.7),.13)*smoothstep(0.,.2,rise)*(1.-smoothstep(.65,1.,rise))*.85;
+    p.z+=2.+rise*11.; p.x+=sin(rise*7.+aWho.y*30.)*1.6; size=3.4+rise*3.;
+  }
+  gl_Position=uView*vec4(p,1.);
+  gl_PointSize=clamp(size*uPixel/gl_Position.w,0.,64.);
+  if(vAlpha<.01) gl_Position=vec4(2.,2.,2.,1.);
+}`;
+export const ZZZ_FS = `#version 300 es
+precision highp float; flat in float vFace; in float vAlpha; uniform sampler2D uFaces; out vec4 o;
+void main(){ o=texture(uFaces,vec2((gl_PointCoord.x+vFace)/3.,gl_PointCoord.y))*vAlpha; if(o.a<.02) discard; }`;
+
+export const SPRITES_VS = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos; layout(location=1) in vec2 aShift; layout(location=2) in vec3 aUv;
+uniform mat4 uView; uniform vec2 uScreen; out vec3 vUv;
+void main(){ vUv=aUv; gl_Position=uView*vec4(aPos,1.); gl_Position.xy+=aShift*2./uScreen*gl_Position.w; }`;
+export const SPRITES_FS = `#version 300 es
+precision highp float; in vec3 vUv; uniform sampler2D uSheet; out vec4 o;
+void main(){ o=texture(uSheet,vUv.xy)*vUv.z; }`;
+
+export const HALF = SIZE_M / 2;

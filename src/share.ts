@@ -1,4 +1,4 @@
-import { heat } from './map';
+import { heat } from './heat';
 import { N } from './sim/geo';
 import { SPEAKERS, inRoom, type SpeakerSize } from './sim/loudness';
 import type { Reading, Street } from './sim/street';

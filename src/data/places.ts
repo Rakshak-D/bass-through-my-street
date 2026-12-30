@@ -1,27 +1,13 @@
 import type { LngLat } from '../sim/geo';
-import { loadStreet, type StreetData } from './tiles';
 
 export interface Demo { id: string; name: string; center: LngLat }
 
 export const DEMOS: Demo[] = [
   { id: 'indiranagar', name: 'Indiranagar, Bengaluru', center: [77.6412, 12.9719] },
-  { id: 'dadar', name: 'Dadar, Mumbai', center: [72.8428, 19.0178] },
-  { id: 'karol-bagh', name: 'Karol Bagh, Delhi', center: [77.1907, 28.6519] },
+  { id: 'dadar', name: 'Dadar, Mumbai', center: [72.8405, 19.0225] },
+  { id: 'karol-bagh', name: 'Karol Bagh, Delhi', center: [77.188, 28.644] },
   { id: 'shivamogga', name: 'Shivamogga', center: [75.5681, 13.9299] },
 ];
-
-export async function openPlace(center: LngLat, signal?: AbortSignal): Promise<StreetData & { saved: boolean }> {
-  const demo = DEMOS.find((d) => Math.hypot(d.center[0] - center[0], d.center[1] - center[1]) < 1e-5);
-  if (demo) {
-    try {
-      const r = await fetch(`${import.meta.env.BASE_URL}places/${demo.id}.json`, signal ? { signal } : {});
-      if (r.ok) return { ...((await r.json()) as StreetData), saved: true };
-    } catch (e) {
-      if (signal?.aborted) throw e;
-    }
-  }
-  return { ...(await loadStreet(center, signal)), saved: false };
-}
 
 export interface Found { title: string; detail: string; at: LngLat }
 

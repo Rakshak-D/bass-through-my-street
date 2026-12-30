@@ -16,11 +16,11 @@ export const earHeight = (building: number) => Math.min(4.5, Math.max(1.5, build
  */
 export function rooftopLoss(
   heights: Float32Array, ids: Int32Array, from: number, to: number,
-  fromHeight: number, toHeight: number, skip = 0, n = N,
+  fromHeight: number, toHeight: number, skip = 0, n = N, stride = 1.5,
 ): number {
   const x0 = from % n, y0 = Math.floor(from / n), x1 = to % n, y1 = Math.floor(to / n);
   const cells = Math.hypot(x1 - x0, y1 - y0);
-  const steps = Math.max(1, Math.ceil(cells / 1.5));
+  const steps = Math.max(1, Math.ceil(cells / stride));
   const total = cells * CELL;
   if (total < 1) return 0;
   const hull: [number, number][] = [[0, fromHeight]];
