@@ -1009,6 +1009,9 @@ async function letThemSleep(): Promise<boolean> {
   auditioning = true;
   words(s.size === 'party' ? 'Moving it' : 'Aiming');
   cast.coach = false;
+  // They found the big button. No more pointing at buildings.
+  cast.nudge = null;
+  taught.visit = true;
   clearTimeout(coached);
   frameParty();
   // Every setup the search tries appears on the street, so you watch it think.
@@ -1083,7 +1086,7 @@ function frameParty() {
   const s = state!, phone = small();
   if (s.home !== null) return;
   const mid = { x: (at.x + s.floor.x) / 2, y: (at.y + s.floor.y) / 2 }, close = { party: 0.5, dj: 0, wedding: -0.35 }[s.size];
-  map.easeTo({ center: toLngLat(s.street.frame, mid), zoom: (phone ? 16.75 : 17.75) + close, pitch: 34, offset: phone ? [0, -innerHeight * 0.13] : [-Math.min(170, innerWidth * 0.1), -20], duration: calmMotion ? 0 : 1100 });
+  map.easeTo({ center: toLngLat(s.street.frame, mid), zoom: (phone ? 16.75 : 17.75) + close, pitch: 34, offset: phone && innerWidth > innerHeight ? [-150, 10] : phone ? [0, -innerHeight * 0.13] : [-Math.min(170, innerWidth * 0.1), -20], duration: calmMotion ? 0 : 1100 });
 }
 
 async function go(reading: Reading) {

@@ -75,7 +75,10 @@ export function realCheck(box: HTMLElement, world: World) {
         else reference = { heard, expected };
       } else {
         step.textContent = 'Press the place where you stand on the map.';
-        const at = await world.pick(), there = at && world.expected(at);
+        box.classList.add('marking');
+        const at = await world.pick();
+        box.classList.remove('marking');
+        const there = at && world.expected(at);
         if (there === null || there === undefined) problem = 'That place is inside a building or off the map. Mark an open place.';
         else {
           const heard = await listen();
