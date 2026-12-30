@@ -81,7 +81,8 @@ export class CityLayer implements CustomLayerInterface {
   private watching = false;
   private view32 = new Float32Array(16);
   private quick = 0;
-  private values = new Float32Array(MAX_HOMES * 4);
+  /** Loudness and arrival for every home, then the same number of rows saying whose sleep was just saved. */
+  private values = new Float32Array(MAX_HOMES * 8);
   private dirty = false;
   /** Homes whose next wave belongs to the latest kick, not to one already under way. */
   private latest = new Uint8Array(MAX_HOMES);
@@ -110,7 +111,7 @@ export class CityLayer implements CustomLayerInterface {
       this.empty = gl.createVertexArray()!;
       this.fleet = this.garage();
       this.homes = this.texture(gl.NEAREST);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 256, ROWS, 0, gl.RGBA, gl.FLOAT, null);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 256, ROWS * 2, 0, gl.RGBA, gl.FLOAT, null);
       this.signs = this.texture(gl.LINEAR);
       this.faces = this.texture(gl.LINEAR);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
@@ -174,6 +175,7 @@ export class CityLayer implements CustomLayerInterface {
     this.latest.fill(0);
     if (carry) carry.from.forEach((j, i) => { if (j >= 0 && i < MAX_HOMES) this.latest[i] = was[j]!; });
     v.fill(-200);
+    v.fill(0, MAX_HOMES * 4);
     for (let i = 0; i < MAX_HOMES; i++) v[i * 4 + 2] = v[i * 4 + 3] = 1e6;
     if (carry && old) {
       carry.from.forEach((j, i) => {
@@ -192,13 +194,16 @@ export class CityLayer implements CustomLayerInterface {
   }
 
   /** New loudness for every home, sliding from whatever is on screen now. */
-  setLevels(level: Float32Array) {
+  setLevels(level: Float32Array, saved?: (home: number) => boolean) {
     const v = this.values;
     const n = Math.min(level.length, MAX_HOMES);
     for (let i = 0; i < n; i++) {
       const now = v[i * 4]! + (v[i * 4 + 1]! - v[i * 4]!) * this.blend;
       v[i * 4] = now < -150 ? level[i]! : now;
       v[i * 4 + 1] = level[i]!;
+      const c = (MAX_HOMES + i) * 4;
+      v[c] = v[c]! + (v[c + 1]! - v[c]!) * this.blend;
+      v[c + 1] = saved?.(i) ? 1 : 0;
     }
     this.blend = 0;
     this.changed();
@@ -263,7 +268,7 @@ export class CityLayer implements CustomLayerInterface {
       this.dirty = false;
       this.bind(0, this.homes);
       this.plain();
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, ROWS, gl.RGBA, gl.FLOAT, this.values);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, ROWS * 2, gl.RGBA, gl.FLOAT, this.values);
     }
     if (more) this.map.triggerRepaint();
   }

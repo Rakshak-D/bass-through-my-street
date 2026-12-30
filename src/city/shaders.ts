@@ -10,6 +10,8 @@ ${HEAT.slice(1).map(([db, hex], i) => `c=mix(c,${rgb(hex)},clamp((db-${HEAT[i]![
 return c; }`;
 const HASH = 'float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }';
 /** r, g: loudness before and now. b, a: when the last kick and this kick arrive. */
+/** Whose sleep was saved, on the rows below the loudness. */
+const SAVED = `float saved(float id){ vec4 h=texelFetch(uHomes,ivec2(int(id)%256,int(id)/256+textureSize(uHomes,0).y/2),0); return mix(h.r,h.g,uMix); }`;
 const HOME = `uniform sampler2D uHomes; uniform float uTime,uMix,uAdd,uStill;
 void home(float id,out float db,out float since,out float again){
   vec4 h=texelFetch(uHomes,ivec2(int(id)%256,int(id)/256),0); again=h.b<=uTime?1.:0.;
@@ -22,6 +24,7 @@ precision highp float;
 layout(location=0) in vec3 aPos; layout(location=1) in vec3 aSide; layout(location=2) in vec3 aMeta;
 uniform mat4 uView; uniform float uPick,uHover,uRise,uUp;
 ${HOME}
+${SAVED}
 ${heat}
 out vec3 vColour; out vec4 vWall; flat out vec4 vHome; out float vFar; out vec2 vSpot;
 void main(){
@@ -38,6 +41,9 @@ void main(){
   if(aSide.z>1.5) p.z+=max(0.,hop)*3.2;
   float shown=db+9.*exp(-since*26.)-7.*smoothstep(1.4,2.6,since);
   vec3 c=aMeta.x>=0.?heat(shown):${rgb('#271c56')};
+  // Woken a moment ago, asleep now: the colour of sleep.
+  float calm=aMeta.x>=0.?saved(aMeta.x):0.;
+  c=mix(c,vec3(.36,.66,.86)*(1.+.25*loud),calm*.86);
   float light=dot(normalize(vec3(aSide.xy,.001)),normalize(vec2(-.45,.9)).xyy*vec3(1,1,0));
   if(aSide.z<.5) c*=.62+.22*light+.10*smoothstep(0.,14.,aPos.z);
   else if(aSide.z<1.5) c*=1.02+(aMeta.z-.5)*.14;
@@ -310,14 +316,16 @@ void main(){
   if(uAim.w>.003){
     vec2 d=vAt-uAim.xy; float r=length(d), along=dot(d,uFace)/max(r,.01);
     float heart=abs(sin(${((2 * Math.PI * 63 * 1.4) / 343 / 2).toFixed(4)}*(1.+along))), R=uAim.z*mix(1.,heart,uTurned);
-    float w=uPixel*mix(3.,1.7,uOver), edge=exp(-pow((r-R)/w,2.))+.45*exp(-pow((r-R)/(w*4.),2.)), in_=smoothstep(R,R*.55,r)*step(.5,R);
+    float w=uPixel*mix(3.,2.2,uOver), edge=exp(-pow((r-R)/w,2.))+.5*exp(-pow((r-R)/(w*5.),2.)), in_=smoothstep(R,R*.55,r)*step(.5,R);
     // Rings roll outwards, but only where the bass really goes.
     float ring=pow(.5+.5*sin(r*.42-uClock*7.),6.)*(1.-uStill)*in_*smoothstep(2.,14.,r);
     vec3 warm=mix(vec3(.98,.17,.48),vec3(1.,.72,.16),clamp(r/max(R,1.),0.,1.));
-    float strong=.45+.55*uTurned, a=clamp(mix(edge*.7+in_*.2+ring*.3,edge*.95+in_*.07+ring*.12,uOver)*strong,0.,1.)*uAim.w;
+    float strong=.45+.55*uTurned, a=clamp(mix(edge*.7+in_*.2+ring*.3,edge*.95+in_*.10+ring*.26,uOver)*strong,0.,1.)*uAim.w;
     c=vec4(mix(warm,vec3(1.,.93,.78),edge*edge*.5*uOver)*a,a*.85);
     // Behind the pair: the hush, in the colour of sleep.
-    float hush=uTurned*smoothstep(-.35,-.95,along)*smoothstep(uAim.z*.75,0.,r)*smoothstep(1.5,5.,r)*uAim.w*(1.-uOver*.6);
+    float hush=uTurned*smoothstep(-.35,-.95,along)*smoothstep(uAim.z*.95,0.,r)*smoothstep(1.5,5.,r)*uAim.w*(1.-uOver*.45);
+    // Two waves meet there and leave almost nothing: faint rings that flicker out.
+    hush*=.72+.5*pow(.5+.5*sin(r*.55-uClock*5.),8.)*(1.-uStill);
     c+=vec4(vec3(.42,.80,.95)*hush*.5,hush*.42)*(1.-c.a);
   }
   if(uFloor.w>.003){

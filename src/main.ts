@@ -328,7 +328,7 @@ function show(r: Reading, dusk = false): Promise<void> {
   const want = r.level.map((l) => l + s.lift), from = s.seen, mine = ++sweep;
   const put = (level: Float32Array) => {
     s.seen = level;
-    city.setLevels(level);
+    city.setLevels(level, spared(level));
     refresh();
     if (!driving && !dragging) crowd();
   };
@@ -352,6 +352,12 @@ function show(r: Reading, dusk = false): Promise<void> {
     setTimeout(next, 500);
   });
 }
+/** Who was awake before the new plan and sleeps now. They light up in the colour of sleep. */
+function spared(level: Float32Array) {
+  const s = state, b = s?.before;
+  return s && b ? (i: number) => inRoom(b.reading.level[i]!, s.size, 'open') + b.bass + b.lift >= SLEEP_LIMIT && roomDb(level[i]!) < SLEEP_LIMIT : undefined;
+}
+
 /** Goes up with every new picture, so an older sweep stops. */
 let sweep = 0;
 
@@ -455,7 +461,11 @@ const fader = new Fader($('fader'), (_, byHand) => {
 
 /** The before and after belong to one home, one speaker and one loudness. */
 function forgetAnswer() {
+  // The story keeps its answer on the street while it walks in and out of a bedroom.
+  if (document.body.classList.contains('story')) return;
+  const had = !!state?.before;
   if (state) state.before = state.after = null;
+  if (had && state?.seen) city.setLevels(state.seen);
   $('answer').hidden = $('result').hidden = true;
   $('result').classList.remove('ending');
   $('acts').hidden = false;
@@ -1039,6 +1049,7 @@ async function present(to: Setup) {
   s.lift = to.lift;
   await go(to.reading);
   if (state === s && Math.abs(fader.value - to.bass) > 0.02) await fader.glide(to.bass, calmMotion ? 0 : 1100);
+  if (state === s && s.seen) city.setLevels(s.seen, spared(s.seen));
 }
 
 /** What it did, in plain words, with both ways to look at it. */
@@ -1333,6 +1344,7 @@ async function story() {
   if (document.body.classList.contains('story')) return;
   truth.close();
   sheet(false);
+  forgetAnswer();
   const { tell } = await import('./story');
   await tell({
     async set() {
@@ -1362,7 +1374,8 @@ async function story() {
       return best;
     },
     awake: (x) => state!.street.awake(x.reading, state!.size, x.bass + x.lift),
-    visit, leave: () => leaveHome(), close: () => frameParty(), present,
+    visit, leave: () => leaveHome(), close: () => frameParty(),
+    present(x) { Object.assign(state!, { before: setupNow(), after: x }); return present(x); },
     async sweep(ms) {
       const s = state!, box = s.street.lngLat(s.reading!.speaker), t0 = performance.now();
       if (calmMotion) return;
@@ -1377,7 +1390,7 @@ async function story() {
       cast.ghost = null;
       auditioning = false;
       if (state?.home != null) leaveHome();
-      if (!started || !before || !after || !state) return;
+      if (!started || !before || !after || !state) return forgetAnswer();
       Object.assign(state, { before, after });
       report(null);
       $('result').classList.add('ending');
@@ -1801,7 +1814,7 @@ map.on('webglcontextrestored', () => void think(async () => {
   const { mesh } = await (s.added.length ? thinker.extend(s.id, s.added) : thinker.load(s.data.center));
   if (state !== s) return;
   city.setStreet(s.data, mesh, s.street.scene, s.street.mask);
-  if (s.seen) { city.setLevels(s.seen); layFloor(); if (on) kick(); }
+  if (s.seen) { city.setLevels(s.seen, spared(s.seen)); layFloor(); if (on) kick(); }
   map.triggerRepaint();
 }));
 

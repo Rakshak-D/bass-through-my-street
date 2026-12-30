@@ -1,6 +1,6 @@
-/** In-room dB to colour. Lightness only ever rises, so it reads without hue. */
+/** In-room dB to colour. Lightness only ever rises, so it reads without hue. The big step is at 60 dB, where people wake: purple sleeps, pink and up is awake. */
 export const HEAT: [number, string][] = [
-  [34, '#46388a'], [48, '#6a3fa3'], [58, '#a8348f'], [66, '#e83a74'], [75, '#ff7d33'], [86, '#ffbe3d'], [100, '#fff0bd'],
+  [34, '#46388a'], [50, '#593b9b'], [59, '#7f3a97'], [62, '#e23773'], [75, '#ff7d33'], [86, '#ffbe3d'], [100, '#fff0bd'],
 ];
 
 export const heat = (db: number) => {

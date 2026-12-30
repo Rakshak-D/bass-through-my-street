@@ -1,6 +1,6 @@
 import { heat } from './heat';
 import { N, metres, type Cell } from './sim/geo';
-import { SPEAKERS, inRoom, type SpeakerSize } from './sim/loudness';
+import { SPEAKERS, SLEEP_LIMIT, inRoom, type SpeakerSize } from './sim/loudness';
 import { facing } from './sim/rig';
 import type { Street } from './sim/street';
 import { floorChange, floorSays, steps, type Setup } from './steps';
@@ -89,7 +89,9 @@ function plan({ street, home, size }: Picture, now: Setup, side: number, { x: ox
   street.scene.buildings.forEach((_, i) => {
     g.beginPath();
     for (const ring of street.outline(i)) ring.forEach((q, j) => (j ? g.lineTo(q.x, q.y) : g.moveTo(q.x, q.y)));
-    g.fillStyle = heat(inRoom(now.reading.level[i]!, size, 'open') + now.bass + now.lift);
+    const loud = (t: Setup) => inRoom(t.reading.level[i]!, size, 'open') + t.bass + t.lift;
+    // Awake before, asleep now: the colour of sleep, as on the street.
+    g.fillStyle = was && loud(was) >= SLEEP_LIMIT && loud(now) < SLEEP_LIMIT ? '#6cc3e6' : heat(loud(now));
     g.fill('evenodd');
     if (i === home) { g.strokeStyle = '#fff'; g.lineWidth = 3 / k; g.stroke(); }
   });
@@ -104,7 +106,8 @@ function plan({ street, home, size }: Picture, now: Setup, side: number, { x: ox
     // Where it used to stand, and the way it went.
     const [wx, wy] = on(was.reading.speaker), a = Math.atan2(sy - wy, sx - wx), ex = sx - Math.cos(a) * 30, ey = sy - Math.sin(a) * 30;
     ring(wx, wy, 11, '#f6f0ff', 5);
-    if (Math.hypot(ex - wx, ey - wy) > 16) {
+    // Next to the arrow that says which way they face, a second one would only confuse.
+    if (Math.hypot(ex - wx, ey - wy) > 90) {
       g.beginPath(); g.moveTo(wx + Math.cos(a) * 14, wy + Math.sin(a) * 14); g.lineTo(ex, ey);
       for (const s of [-1, 1]) { g.moveTo(ex, ey); g.lineTo(ex - Math.cos(a + s * 0.6) * 16, ey - Math.sin(a + s * 0.6) * 16); }
       g.stroke();

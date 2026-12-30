@@ -5,7 +5,7 @@
  */
 export const SPEAKERS = {
   party: { label: 'House party', bassAt1m: 100 },
-  dj: { label: 'DJ box', bassAt1m: 112 },
+  dj: { label: 'DJ speakers', bassAt1m: 112 },
   wedding: { label: 'Wedding stack', bassAt1m: 124 },
 } as const;
 export type SpeakerSize = keyof typeof SPEAKERS;

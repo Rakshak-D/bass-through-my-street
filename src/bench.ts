@@ -6,7 +6,7 @@ import type { SpeakerSize } from './sim/loudness';
 import { WaveSolver } from './sim/solver';
 import { Street, judge, price, type Plan, type Reading } from './sim/street';
 
-export interface Row { street: string; size: SpeakerSize; buildings: number; before: number; aimed: number; aimedFloor: number; planned: number; plan: { moved: number; heading: number | null; lift: number; down: number } | null }
+export interface Row { street: string; size: SpeakerSize; buildings: number; before: number; aimed: number; aimedFloor: number; planned: number; /** How far the bass would have to come down, without moving or aiming, to wake as few. */ quieter: number; plan: { moved: number; heading: number | null; lift: number; down: number } | null }
 
 /**
  * The numbers in the README: two subwoofers at full bass, standing where the app first puts them.
@@ -23,7 +23,9 @@ export async function benchmark(which = DEMOS.map((_, i) => i), sizes: SpeakerSi
       const ask = { protect: -1, size, trim: 0, pane: 'open' as const, floor }, before = street.awake(now, size);
       const best = turns.map((r) => judge(now, was, r, street.floorLevel(r, floor), ask)).filter((v) => v.drive <= 4 && v.louder <= 3).sort((a, b) => price(a, before, -1) - price(b, before, -1))[0];
       const plan: Plan | null = await street.plan(solver, now, ask);
-      rows.push({ street: d.name, size, buildings: data.buildings.length, before, aimed: best?.awake ?? before, aimedFloor: -(best?.down ?? 0), planned: plan?.awake ?? before, plan: plan && { moved: plan.moved, heading: plan.reading.heading, lift: plan.lift, down: plan.down } });
+      let quieter = 0;
+      while (quieter < 40 && street.awake(now, size, -quieter) > (plan?.awake ?? before)) quieter += 0.1;
+      rows.push({ street: d.name, size, buildings: data.buildings.length, before, aimed: best?.awake ?? before, aimedFloor: -(best?.down ?? 0), planned: plan?.awake ?? before, quieter, plan: plan && { moved: plan.moved, heading: plan.reading.heading, lift: plan.lift, down: plan.down } });
     }
   }
   return rows;
