@@ -28,19 +28,21 @@ export class Search {
   private turn = 0;
   /** Looking for somebody's bed instead of a street to visit. */
   private bed = false;
+  private title = 'Find your street';
 
   constructor(
     form: HTMLFormElement, private box: HTMLInputElement, private list: HTMLElement,
     private world: { near(): LngLat; roads(): { text: string; line: LngLat[] }[]; known(): { name: string; at: LngLat; hall: boolean }[]; go(f: Found): void; sleeper(f: Found): void; warm(at: LngLat): void },
   ) {
     box.addEventListener('focus', () => { warmPlaces(); void this.type(); });
+    form.addEventListener('pointerenter', () => warmPlaces(), { once: true });
     box.addEventListener('input', () => void this.type());
     box.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
         const n = this.items.length;
         if (n) this.choose((this.chosen + (e.key === 'ArrowDown' ? 1 : this.chosen < 0 ? 0 : -1) + n) % n);
-      } else if (e.key === 'Escape') { this.close(); box.blur(); }
+      } else if (e.key === 'Escape') { this.close(); box.value = ''; this.street(); box.blur(); }
     });
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -53,6 +55,8 @@ export class Search {
       else if (box.value.trim()) void this.askEveryone();
       else box.focus();
     });
+    // Tabbing away closes the list as well.
+    box.closest('.sign')!.addEventListener('focusout', (e) => { const to = (e as FocusEvent).relatedTarget as Element | null; if (to && !to.closest('.sign')) this.close(); });
     document.addEventListener('pointerdown', (e) => { if (!(e.target as Element).closest('.sign')) { this.close(); if (!box.value) this.street(); } });
   }
 
@@ -69,7 +73,12 @@ export class Search {
   street() {
     this.bed = false;
     this.box.form!.classList.remove('bed');
-    this.box.placeholder = 'Find your street';
+    this.box.placeholder = this.title;
+  }
+  /** Where you are, in the box, so a search visibly lands somewhere. */
+  arrived(place: string) {
+    this.title = place;
+    if (!this.bed) this.box.placeholder = place;
   }
   get wantsHome() { return this.bed; }
 

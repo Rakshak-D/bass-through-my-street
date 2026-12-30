@@ -7,8 +7,9 @@ import { decode, tilesAround, type StreetData } from '../src/data/tiles';
 import { buildCity } from '../src/city/mesh';
 import { parseCoordinates } from '../src/data/places';
 import { hearing } from '../src/sim/hearing';
-import { Street, choose } from '../src/sim/street';
-import { bandOf, inRoom } from '../src/sim/loudness';
+import { Street, choose, turnDown } from '../src/sim/street';
+import { Way } from '../src/sim/way';
+import { SLEEP_LIMIT, bandOf, inRoom } from '../src/sim/loudness';
 
 const frame = makeFrame([77.6412, 12.9719]);
 const box = (x0: number, y0: number, x1: number, y1: number): LngLat[] =>
@@ -74,7 +75,7 @@ describe('bass over the rooftops', () => {
 describe('level', () => {
   it('drops 6 dB when open-air distance doubles', () =>
     expect(relativeLevel(20, 0, 0) - relativeLevel(40, 0, 0)).toBeCloseTo(6.02, 1));
-  it('uses the louder route', () => expect(relativeLevel(10, 30, 8)).toBeCloseTo(-28));
+  it('uses the louder route when one dwarfs the other', () => expect(relativeLevel(10, 30, 8)).toBeCloseTo(-28));
   it('treats silence as a big loss, never NaN', () => expect(streetLoss(0, 50, 1)).toBe(60));
 });
 
@@ -115,6 +116,28 @@ describe('real map tiles', () => {
     expect(mesh.zzz.count).toBe(data.buildings.length);
   });
 
+  it('never gets stuck when pushed roughly along a road', () => {
+    const street = new Street(center, data.buildings), way = new Way(street, data.roads);
+    let clock = 0, rides = 0;
+    for (const { kind, line } of data.roads) for (let i = 0; i + 1 < line.length && kind !== 'rail'; i++) {
+      const a = toCell(street.frame, line[i]!), b = toCell(street.frame, line[i + 1]!), from = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      if (metres(a, b) < 25 || Math.min(from.x, from.y, N - from.x, N - from.y) < 190 || !street.clear(from.x, from.y)) continue;
+      for (const skew of [-0.5, 0, 0.5]) {
+        const heading = Math.atan2(b.y - a.y, b.x - a.x) + skew;
+        let at = { ...from };
+        for (let k = 0; k < 120; k++) {
+          const angle = way.on(at, heading, (clock += 17));
+          if (angle === null) continue;
+          const next = { x: at.x + Math.cos(angle) * 0.6, y: at.y + Math.sin(angle) * 0.6 };
+          if (street.clear(next.x, next.y)) at = next;
+        }
+        rides++;
+        expect(metres(at, from)).toBeGreaterThan(25);
+      }
+    }
+    expect(rides).toBeGreaterThan(10);
+  });
+
   it('guesses close enough to the direction of travel while rolling', () => {
     const street = new Street(center, data.buildings);
     const near = street.guess({ x: 384, y: 384 }), far = street.guess({ x: 80, y: 80 });
@@ -124,14 +147,23 @@ describe('real map tiles', () => {
 });
 
 describe('kinder spot', () => {
-  const o = (quieter: number, awakeAfter: number, louder = 0) => ({ quieter, awakeBefore: 40, awakeAfter, louder });
-  it('never trades one home for more kept awake elsewhere', () => {
-    expect(choose([o(30, 55), o(9, 38), o(6, 20)])).toEqual(o(9, 38));
-    expect(choose([o(30, 55)])).toBeNull();
+  const o = (quieter: number, down: number, louder = 0) => ({ quieter, down, louder });
+  it('picks the spot that costs the party the least bass', () => {
+    expect(choose([o(30, 9), o(9, 2), o(6, 4)])).toEqual(o(9, 2));
+    expect(choose([])).toBeNull();
   });
   it('never parks the speaker outside somebody else instead', () => {
-    expect(choose([o(20, 30, 14), o(8, 35, 1)])).toEqual(o(8, 35, 1));
-    expect(choose([o(20, 30, 14)])).toBeNull();
+    expect(choose([o(20, 0, 14), o(8, 5, 1)])).toEqual(o(8, 5, 1));
+    expect(choose([o(20, 0, 14)])).toBeNull();
+  });
+  it('turns down until the chosen home sleeps and nobody new is awake', () => {
+    // Three homes: the one being helped, one that was asleep and is now loud, and one that was awake anyway.
+    const before = [-20, -60, -25], after = [-60, -30, -18];
+    const down = turnDown(before, after, 'dj', 0, 0, 'open');
+    expect(down).toBeGreaterThan(0);
+    expect(inRoom(after[1]!, 'dj', 'open') - down).toBeLessThan(SLEEP_LIMIT);
+    expect(inRoom(after[0]!, 'dj', 'open') - down).toBeLessThan(SLEEP_LIMIT);
+    expect(turnDown(before, [-60, -60, -18], 'dj', 0, 0, 'open')).toBe(0);
   });
 });
 

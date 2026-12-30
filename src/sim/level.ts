@@ -57,6 +57,6 @@ export function streetLoss(energy: number, metresAway: number, openAir: number):
   return Math.min(60, Math.max(-6, loss));
 }
 
-/** Level relative to one metre from the speaker. The louder route wins. */
+/** Level relative to one metre from the speaker. The two routes add up, as energy. */
 export const relativeLevel = (metresAway: number, street: number, roof: number) =>
   -20 * Math.log10(Math.max(metresAway, 1)) - Math.min(street, roof);

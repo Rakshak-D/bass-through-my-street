@@ -28,7 +28,8 @@ export class Traffic {
   private roll() { return hash((this.dice = (this.dice + 1) % 9973) + 0.37); }
   private key = (x: number, y: number) => (Math.round(x / 2) + 1024) * 4096 + Math.round(y / 2) + 1024;
 
-  lay(roads: Road[], center: LngLat, place: (p: LngLat) => { x: number; y: number }, open: (x: number, y: number) => boolean, many: number) {
+  lay(roads: Road[], center: LngLat, place: (p: LngLat) => { x: number; y: number }, open: (x: number, y: number) => boolean, many: number, moved?: { x: number; y: number }) {
+    const riding = moved ? this.rides : [], standing = moved ? this.parked : [];
     this.side = LEFT.some(([w, s, e, n]) => center[0] > w! && center[0] < e! && center[1] > s! && center[1] < n!) ? 1 : -1;
     this.paths = [];
     this.corners.clear();
@@ -44,6 +45,10 @@ export class Traffic {
       this.paths.push({ x: Float32Array.from(pts, (p) => p.x), y: Float32Array.from(pts, (p) => p.y), at, long: at[pts.length - 1]!, width, main: kind === 'main' });
       pts.forEach((p, i) => { const k = this.key(p.x, p.y); const here = this.corners.get(k); if (here) here.push({ path, i }); else this.corners.set(k, [{ path, i }]); });
     }
+    if (moved) for (const q of standing) {
+      const x = q.x - moved.x, y = q.y - moved.y;
+      if (Math.hypot(x, y) < 280 && open(x, y)) this.parked.push({ ...q, x, y });
+    }
     // Parked along the kerb, never inside a house or across a corner.
     for (let n = 0; n < many * 6 && this.parked.length < many; n++) {
       const p = this.pick();
@@ -55,7 +60,28 @@ export class Traffic {
       this.parked.push({ x, y, yaw: s.yaw + (right > 0 ? Math.PI : 0), kind: r < 0.62 ? 'car' : r < 0.8 ? 'auto' : 'scooter', seed: this.roll() });
     }
     this.rides = [];
-    for (let i = 0; i < many; i++) { const r = this.spawn(); if (r) { r.size = 1; this.rides.push(r); } }
+    // Whoever was already driving here drives on, on the same road as before.
+    if (moved) for (const r of riding) {
+      const x = r.x - moved.x, y = r.y - moved.y, on = Math.hypot(x, y) < FAR ? this.nearest(x, y, r.yaw) : null;
+      if (on) this.rides.push({ ...r, ...on, x, y });
+    }
+    for (let i = this.rides.length; i < many; i++) { const r = this.spawn(); if (r) { r.size = 1; this.rides.push(r); } }
+  }
+
+  /** The road under this spot that runs the way the driver is facing. */
+  private nearest(x: number, y: number, yaw: number): { path: number; u: number; dir: 1 | -1 } | null {
+    let best: { path: number; u: number; dir: 1 | -1 } | null = null, bestD = 9;
+    this.paths.forEach((p, path) => {
+      for (let i = 0; i + 1 < p.x.length; i++) {
+        const dx = p.x[i + 1]! - p.x[i]!, dy = p.y[i + 1]! - p.y[i]!, long = p.at[i + 1]! - p.at[i]! || 1;
+        const t = Math.min(1, Math.max(0, ((x - p.x[i]!) * dx + (y - p.y[i]!) * dy) / (long * long)));
+        const along = (dx * Math.cos(yaw) + dy * Math.sin(yaw)) / long;
+        // Crossing the wrong road is worse than being a few metres off the right one.
+        const d = Math.hypot(p.x[i]! + dx * t - x, p.y[i]! + dy * t - y) + (1 - Math.abs(along)) * 8;
+        if (d < bestD) { bestD = d; best = { path, u: p.at[i]! + long * t, dir: along < 0 ? -1 : 1 }; }
+      }
+    });
+    return best;
   }
 
   /** A road, busier ones first. */

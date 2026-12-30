@@ -1,7 +1,7 @@
 import type { Laid } from './sim/engine';
 import { Engine } from './sim/engine';
 import type { Cell, LngLat } from './sim/geo';
-import type { SpeakerSize } from './sim/loudness';
+import type { SpeakerSize, WindowState } from './sim/loudness';
 import type { Building } from './sim/raster';
 import { Stopped, Unsupported } from './sim/solver';
 import type { Reading, Suggestion } from './sim/street';
@@ -63,7 +63,7 @@ export class Thinker {
   extend(id: number, added: Building[]) { return this.ask<Laid>('extend', [id, added]); }
   listen(id: number, cell: Cell, signal?: AbortSignal) { return this.ask<Reading>('listen', [id, cell], signal); }
   guess(id: number, cell: Cell) { return this.ask<Reading>('guess', [id, cell]); }
-  spot(id: number, now: Reading, protect: number, size: SpeakerSize, trim: number, tries: number, enough: number, tried: (spot: Cell) => void, signal?: AbortSignal) {
-    return this.ask<Suggestion | null>('spot', [id, now, protect, size, trim, tries, enough], signal, tried);
+  spot(id: number, now: Reading, protect: number, size: SpeakerSize, trim: number, tries: number, pane: WindowState, tried: (spot: Cell) => void, signal?: AbortSignal) {
+    return this.ask<Suggestion | null>('spot', [id, now, protect, size, trim, tries, pane], signal, tried);
   }
 }

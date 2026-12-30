@@ -11,8 +11,8 @@ return c; }`;
 const HASH = 'float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }';
 /** r, g: loudness before and now. b, a: when the last kick and this kick arrive. */
 const HOME = `uniform sampler2D uHomes; uniform float uTime,uMix,uAdd,uStill;
-void home(float id,out float db,out float since){
-  vec4 h=texelFetch(uHomes,ivec2(int(id)%256,int(id)/256),0);
+void home(float id,out float db,out float since,out float again){
+  vec4 h=texelFetch(uHomes,ivec2(int(id)%256,int(id)/256),0); again=h.b<=uTime?1.:0.;
   db=mix(h.r,h.g,uMix)+uAdd; since=uTime-h.a; if(since<0.) since=uTime-h.b; if(since<0.){ since=99.; if(uStill<.5) db=-99.; }
   if(uStill>.5) since=.7;
 }`;
@@ -20,27 +20,29 @@ void home(float id,out float db,out float since){
 export const HOMES_VS = `#version 300 es
 precision highp float;
 layout(location=0) in vec3 aPos; layout(location=1) in vec3 aSide; layout(location=2) in vec3 aMeta;
-uniform mat4 uView; uniform float uPick,uHover,uRise;
+uniform mat4 uView; uniform float uPick,uHover,uRise,uUp;
 ${HOME}
 ${heat}
 out vec3 vColour; out vec4 vWall; flat out vec4 vHome; out float vFar; out vec2 vSpot;
 void main(){
-  float db=-99., since=99.; vec3 p=aPos;
-  if(aMeta.x>=0.) home(aMeta.x,db,since);
+  float db=-99., since=99., again=0.; vec3 p=aPos;
+  if(aMeta.x>=0.) home(aMeta.x,db,since,again);
+  float chosen=abs(aMeta.x-uPick)<.5&&aMeta.x>=0.?1.:0., over=abs(aMeta.x-uHover)<.5&&aMeta.x>=0.?1.:0.;
   float loud=smoothstep(44.,86.,db);
   // Bass lands: the building jumps, squashes and settles.
   float hop=since<.62?loud*exp(-since*7.)*sin(since*34.):0.;
-  float awake=aMeta.x>=0.?smoothstep(57.,61.,db)*smoothstep(0.,.03,since):0.;
-  p.z*=(1.+hop*.42)*uRise;
+  // Not the roof you are standing on, or it would hide the show.
+  hop*=1.-chosen*uUp;
+  float awake=aMeta.x>=0.?smoothstep(57.,61.,db)*max(again,smoothstep(0.,.03,since)):0.;
+  p.z=(p.z+clamp(p.z*hop*.42,-1.4,3.2))*uRise;
   if(aSide.z>1.5) p.z+=max(0.,hop)*3.2;
-  float shown=db+9.*exp(-since*26.)-11.*smoothstep(1.05,1.5,since);
-  vec3 c=aMeta.x>=0.?heat(shown):${rgb('#33276b')};
+  float shown=db+9.*exp(-since*26.)-7.*smoothstep(1.4,2.6,since);
+  vec3 c=aMeta.x>=0.?heat(shown):${rgb('#271c56')};
   float light=dot(normalize(vec3(aSide.xy,.001)),normalize(vec2(-.45,.9)).xyy*vec3(1,1,0));
   if(aSide.z<.5) c*=.62+.22*light+.10*smoothstep(0.,14.,aPos.z);
   else if(aSide.z<1.5) c*=1.02+(aMeta.z-.5)*.14;
   else c=mix(vec3(.07,.05,.16),c,.18)*(aSide.x==0.&&aSide.y==0.?1.9:1.1+.6*light);
-  float chosen=abs(aMeta.x-uPick)<.5&&aMeta.x>=0.?1.:0., over=abs(aMeta.x-uHover)<.5&&aMeta.x>=0.?1.:0.;
-  c=mix(c,vec3(1.),chosen*(aSide.z<.5?.10:.42)+over*.16);
+  c=mix(c,vec3(1.),max(chosen*(aSide.z<.5?.10:.42),over*(aSide.z<.5?.14:.50)));
   vColour=c; vWall=vec4(aMeta.y,aPos.z,aSide.z,aMeta.z); vHome=vec4(awake,loud,aMeta.xz); vFar=length(aPos.xy); vSpot=aPos.xy;
   gl_Position=uView*vec4(p,1.);
 }`;
@@ -144,21 +146,23 @@ void main(){ vec4 p=texture(uPicture,vUv); o=vec4(p.rgb*1.05,p.a*.92)*uGlow; }`;
 /** The same waves standing up from the road, seen from somebody's roof. No mesh is stored: the grid is counted out. */
 export const SWELL_VS = `#version 300 es
 precision highp float; precision highp sampler2D;
-uniform mat4 uView; uniform sampler2D uPicture,uState; uniform float uRelief,uLoud; uniform vec2 uMiddle,uSource; uniform int uGrid;
+uniform mat4 uView; uniform sampler2D uPicture,uState; uniform float uRelief,uLoud,uPhase; uniform vec2 uMiddle,uSource; uniform int uGrid;
 out vec4 vGlow; out float vHigh;
 float level(vec2 cell){
-  ivec2 q=clamp(ivec2(cell),ivec2(1),ivec2(${N - 2}));
-  float p=texelFetch(uState,q,0).r*.5+(texelFetch(uState,q+ivec2(1,0),0).r+texelFetch(uState,q-ivec2(1,0),0).r+texelFetch(uState,q+ivec2(0,1),0).r+texelFetch(uState,q-ivec2(0,1),0).r)*.125;
+  // Nine cells blended by a smooth curve, so the surface bends between them instead of stepping.
+  ivec2 q=clamp(ivec2(cell),ivec2(1),ivec2(${N - 2})); vec2 f=clamp(cell-vec2(q),0.,1.);
+  vec3 wx=vec3(.5*(1.-f.x)*(1.-f.x),.5+f.x*(1.-f.x),.5*f.x*f.x), wy=vec3(.5*(1.-f.y)*(1.-f.y),.5+f.y*(1.-f.y),.5*f.y*f.y);
+  float p=0.;
+  for(int j=-1;j<2;j++) for(int i=-1;i<2;i++){ vec2 s=texelFetch(uState,q+ivec2(i,j),0).rg; p+=mix(s.g,s.r,uPhase)*wx[i+1]*wy[j+1]; }
   return p*1.9*sqrt(1.+length(cell-uSource)*${(CELL * 0.55).toFixed(3)});
 }
 void main(){
-  int k=gl_VertexID/6, c=gl_VertexID%6;
-  ivec2 corner=ivec2(c==1||c==2||c==4?1:0, c==2||c==4||c==5?1:0);
-  vec2 g=vec2(ivec2(k%uGrid,k/uGrid)+corner)/float(uGrid)*2.-1.;
+  vec2 g=vec2(gl_VertexID%(uGrid+1),gl_VertexID/(uGrid+1))/float(uGrid)*2.-1.;
   vec2 at=uMiddle+g*120.;
   vec2 cell=vec2(at.x,-at.y)/${CELL}+${N / 2}.;
   float p=level(cell), rim=1.-smoothstep(.75,1.,max(abs(g.x),abs(g.y)));
-  vHigh=clamp(abs(p),0.,1.2)*rim;
+  // Low around the speaker, or the first swell would swallow it.
+  vHigh=clamp(abs(p),0.,1.2)*rim*smoothstep(1.5,8.,length(cell-uSource)*${CELL});
   vGlow=texture(uPicture,cell/${N}.)*rim*uRelief;
   gl_Position=uView*vec4(at,.05+vHigh*3.6*uRelief*uLoud,1.);
 }`;
@@ -192,12 +196,12 @@ uniform mat4 uView; uniform float uClock,uPixel,uDetail;
 ${HOME}
 flat out float vFace; out float vAlpha;
 void main(){
-  float db,since; home(aWho.x,db,since);
+  float db,since,again; home(aWho.x,db,since,again);
   float up=smoothstep(59.5,60.5,db)*(since<90.?1.:0.);
   float phase=fract(uClock*.22+aWho.y*7.), rise=uStill>.5?.4:phase;
   vec3 p=aPos; float size;
   if(up>.5){
-    vFace=db>75.?2.:1.; vAlpha=step(fract(aWho.y*13.7),uDetail>.5?.62:.4);
+    vFace=db>75.?2.:1.; vAlpha=step(fract(aWho.y*13.7),uDetail>.5?.62:.55);
     p.z+=4.5+(uStill>.5?0.:abs(sin(uClock*5.+aWho.y*20.))*1.6); size=7.4;
   } else {
     vFace=0.; vAlpha=step(fract(aWho.y*13.7),.13)*smoothstep(0.,.2,rise)*(1.-smoothstep(.65,1.,rise))*.85;

@@ -28,6 +28,28 @@ export class Lookout {
     for (const t of ['pointerup', 'pointercancel'] as const) addEventListener(t, () => { grip = null; });
   }
 
+  /** Is the camera anywhere but in its usual place above the street? */
+  get away() { return this.back !== null; }
+
+  /** Drops whatever flight is on and gives the map back at once, for a street that is about to change. */
+  cancel() {
+    if (!this.back) return;
+    this.flight++;
+    this.up = false;
+    this.land(this.back);
+  }
+
+  private land(back: NonNullable<Lookout['back']>) {
+    const { map } = this;
+    this.back = null;
+    this.city.relief = 0;
+    map.setCenterClampedToGround(true);
+    map.jumpTo({ ...back, elevation: 0, roll: 0 });
+    map.setMaxPitch(this.limits[1]);
+    map.setMaxZoom(this.limits[0]);
+    this.hands(true);
+  }
+
   private hands(free: boolean) {
     for (const h of ['dragPan', 'dragRotate', 'scrollZoom', 'touchZoomRotate', 'touchPitch', 'doubleClickZoom'] as const) this.map[h][free ? 'enable' : 'disable']();
   }
@@ -91,7 +113,6 @@ export class Lookout {
   }
 
   async down(ms = 1100) {
-    const { map } = this;
     if (!this.up || !this.back) return;
     const pose = this.city.pose(), back = this.back;
     this.up = false;
@@ -99,12 +120,6 @@ export class Lookout {
     // Climb to where the bird was, then hand the camera back exactly as it was found.
     const home = this.city.poseOf(back);
     if (pose && home && !(await this.fly([pose.eye, pose.target], [home.eye, home.target], ms))) return;
-    this.back = null;
-    this.city.relief = 0;
-    map.setCenterClampedToGround(true);
-    map.jumpTo({ ...back, elevation: 0, roll: 0 });
-    map.setMaxPitch(this.limits[1]);
-    map.setMaxZoom(this.limits[0]);
-    this.hands(true);
+    this.land(back);
   }
 }

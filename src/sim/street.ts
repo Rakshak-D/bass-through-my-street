@@ -1,8 +1,8 @@
 import { CELL, N, inside, makeFrame, metres, toCell, toLngLat, type Cell, type Frame, type LngLat } from './geo';
 import { SPEAKER_HEIGHT, SOUND_SPEED, earHeight, relativeLevel, rooftopLoss, streetLoss } from './level';
-import { SLEEP_LIMIT, inRoom, type SpeakerSize } from './loudness';
+import { SLEEP_LIMIT, inRoom, type SpeakerSize, type WindowState } from './loudness';
 import { facades, nearestOpen, rasterise, type Building, type Scene } from './raster';
-import { DT, type WaveSolver } from './solver';
+import { DT, wallMask, type WaveSolver } from './solver';
 
 /** Long enough for bass to cross the square and rattle around the lanes. */
 export const LISTEN_S = 1.5;
@@ -18,26 +18,41 @@ export interface Reading {
   arrival: Float32Array;
   /** A quick guess, not a wave run. */
   rough?: boolean;
+  /** How long the wave run took, in milliseconds. */
+  took?: number;
 }
 
 /** What it takes to stand a street up again without working it out twice. */
-export interface Made { ids: Int32Array; heights: Float32Array; windows: Int32Array[] }
+export interface Made { ids: Int32Array; heights: Float32Array; windows: Int32Array[]; mask: Uint8Array }
 
 export interface Suggestion {
   reading: Reading;
   /** dB of bass taken away from the protected building. */
   quieter: number;
   moved: number;
-  awakeBefore: number;
-  awakeAfter: number;
+  /** How far the bass must come down, in dB, before that home sleeps and nobody who was asleep is up. */
+  down: number;
   /** How much louder the loudest home in the street gets, in dB. */
   louder: number;
 }
 
-/** Quietest for this home, but only among spots that wake nobody new and do not land on one neighbour instead. */
-export function choose<T extends Pick<Suggestion, 'quieter' | 'awakeBefore' | 'awakeAfter' | 'louder'>>(options: T[]): T | null {
-  const fair = options.filter((o) => o.awakeAfter <= o.awakeBefore && o.louder <= 3);
-  return fair.sort((a, b) => b.quieter - a.quieter)[0] ?? null;
+/**
+ * How far to turn the bass down once the speaker stands at its new place, so that the chosen home
+ * can sleep and no home that was asleep before is awake now. Totals would hide the second part.
+ */
+export function turnDown(before: ArrayLike<number>, after: ArrayLike<number>, size: SpeakerSize, trim: number, protect: number, window: WindowState): number {
+  const still = SLEEP_LIMIT - 0.1;
+  let down = protect < 0 ? 0 : inRoom(after[protect]!, size, window) + trim - still;
+  for (let i = 0; i < after.length; i++) {
+    const now = inRoom(after[i]!, size, 'open') + trim;
+    if (now >= SLEEP_LIMIT && inRoom(before[i]!, size, 'open') + trim < SLEEP_LIMIT) down = Math.max(down, now - still);
+  }
+  return Math.max(0, down);
+}
+
+/** The spot that costs the party the least bass, but never one that lands on a single neighbour instead. */
+export function choose<T extends Pick<Suggestion, 'quieter' | 'down' | 'louder'>>(options: T[]): T | null {
+  return options.filter((o) => o.louder <= 3).sort((a, b) => a.down - b.down || b.quieter - a.quieter)[0] ?? null;
 }
 
 export class Street {
@@ -46,12 +61,14 @@ export class Street {
   readonly centres: LngLat[];
   private middles: Cell[];
   private windows: Int32Array[];
+  readonly mask: Uint8Array;
   private static openAir = 0;
 
   constructor(center: LngLat, buildings: Building[], made?: Made) {
     this.frame = makeFrame(center);
     this.scene = made ? { ids: made.ids, heights: made.heights, buildings } : rasterise(this.frame, buildings);
     this.windows = made?.windows ?? facades(this.scene);
+    this.mask = made?.mask ?? wallMask(this.scene.ids);
     this.centres = buildings.map((b) => {
       const ring = b.rings[0]!;
       const n = Math.max(1, ring.length - 1);
@@ -63,7 +80,7 @@ export class Street {
   }
 
   get made(): Made {
-    return { ids: this.scene.ids, heights: this.scene.heights, windows: this.windows };
+    return { ids: this.scene.ids, heights: this.scene.heights, windows: this.windows, mask: this.mask };
   }
 
   /** The closest place a speaker could really stand, or null outside the square. */
@@ -104,7 +121,7 @@ export class Street {
   /** Open-air energy times distance: what a street with no buildings would give. */
   private async calibrate(solver: WaveSolver, stop?: () => boolean) {
     if (Street.openAir) return Street.openAir;
-    solver.setWalls(new Int32Array(N * N));
+    solver.setWalls(wallMask(new Int32Array(N * N)));
     solver.reset({ x: N / 2, y: N / 2 });
     await solver.advanceGently(Math.round(0.4 / DT), stop);
     const cells = Math.round(50 / CELL);
@@ -199,7 +216,7 @@ export class Street {
    * ways. The best few are then run forwards, so the answer never just dumps
    * the noise on somebody else.
    */
-  async kinderSpot(solver: WaveSolver, now: Reading, protect: number, size: SpeakerSize, onTry: (spot: Cell) => void = () => {}, reach = 45, stop?: () => boolean, trim = 0, tries = 12, enough = -Infinity): Promise<Suggestion | null> {
+  async kinderSpot(solver: WaveSolver, now: Reading, protect: number, size: SpeakerSize, onTry: (spot: Cell) => void = () => {}, reach = 45, stop?: () => boolean, trim = 0, tries = 12, pane: WindowState = 'open'): Promise<Suggestion | null> {
     const cells = this.windows[protect]!;
     if (!cells.length) return null;
     const openAir = await this.calibrate(solver, stop);
@@ -231,16 +248,21 @@ export class Street {
       }
     }
     spots.sort((a, b) => a.level - b.level);
-    const shortlist: Cell[] = [];
-    // A quick guess throws out spots that would obviously land on somebody else, before any wave is run.
-    const rough = this.guess(now.speaker), top = (l: Float32Array) => l.reduce((a, b) => Math.max(a, b), -Infinity);
-    const roughTop = top(rough.level), roughAwake = this.awake(rough, size, trim);
-    const hopeful = (cell: Cell) => { const g = this.guess(cell); return top(g.level) <= roughTop + 4 && this.awake(g, size, trim) <= roughAwake * 1.12 + 3; };
+    const spread: { cell: Cell; level: number }[] = [];
     for (const s of spots) {
-      if (shortlist.every((c) => metres(c, s.cell) > 8) && hopeful(s.cell)) shortlist.push(s.cell);
-      if (shortlist.length === tries) break;
+      if (spread.every((c) => metres(c.cell, s.cell) > 6)) spread.push(s);
+      if (spread.length === 70) break;
     }
-    const awakeBefore = this.awake(now, size, trim);
+    // A quick guess ranks them by what each would cost everybody, before any wave is run.
+    const rough = this.guess(now.speaker), top = (l: Float32Array) => l.reduce((a, b) => Math.max(a, b), -Infinity);
+    const roughTop = top(rough.level);
+    const shortlist = spread.map(({ cell, level }) => {
+      const g = this.guess(cell);
+      const others = turnDown(rough.level, g.level, size, trim, -1, 'open');
+      return { cell, over: top(g.level) - roughTop, cost: Math.max(others, inRoom(level, size, pane) + trim - SLEEP_LIMIT) + level * 0.02 };
+    }).filter((s) => s.over <= 4).sort((a, b) => a.cost - b.cost).slice(0, tries).map((s) => s.cell);
+    // Moving has to be worth it: better than leaving it there and only turning it down.
+    const stay = turnDown(now.level, now.level, size, trim, protect, pane);
     const options: Suggestion[] = [];
     const began = performance.now();
     for (const [tried, cell] of shortlist.entries()) {
@@ -250,10 +272,11 @@ export class Street {
       onTry(cell);
       const reading = await this.listen(solver, cell, stop);
       const quieter = now.level[protect]! - reading.level[protect]!;
-      if (quieter >= 2)
-        options.push({ reading, quieter, moved: metres(cell, now.speaker), awakeBefore, awakeAfter: this.awake(reading, size, trim), louder: reading.level.reduce((a, b) => Math.max(a, b), -Infinity) - loudest });
-      // Quiet enough to sleep and fair to the neighbours: no need to look further.
-      if (reading.level[protect]! < enough && choose(options)) break;
+      const down = turnDown(now.level, reading.level, size, trim, protect, pane);
+      if (quieter >= 2 && down < stay - 1)
+        options.push({ reading, quieter, moved: metres(cell, now.speaker), down, louder: top(reading.level) - loudest });
+      // Everybody sleeps without losing any bass: no need to look further.
+      if (choose(options)?.down === 0) break;
     }
     return choose(options);
   }
@@ -266,7 +289,7 @@ export class Street {
   }
 
   private async run(solver: WaveSolver, source: Cell, stop?: () => boolean) {
-    solver.setWalls(this.scene.ids);
+    solver.setWalls(this.mask);
     solver.reset(source);
     await solver.advanceGently(Math.round(LISTEN_S / DT), stop);
     return solver.read();

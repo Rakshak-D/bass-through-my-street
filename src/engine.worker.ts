@@ -13,9 +13,9 @@ try {
 
 /** Hands over copies, so the page never spends a frame copying megabytes. */
 function packed(laid: Laid): [Laid, Transferable[]] {
-  const made = { ...laid.made, ids: laid.made.ids.slice(), heights: laid.made.heights.slice() };
+  const made = { ...laid.made, ids: laid.made.ids.slice(), heights: laid.made.heights.slice(), mask: laid.made.mask.slice() };
   const mesh = Object.fromEntries(Object.entries(laid.mesh).map(([k, m]) => [k, { ...m, vertices: m.vertices.slice() }])) as Laid['mesh'];
-  return [{ ...laid, made, mesh }, [made.ids.buffer, made.heights.buffer, ...Object.values(mesh).map((m) => m.vertices.buffer)] as Transferable[]];
+  return [{ ...laid, made, mesh }, [made.ids.buffer, made.heights.buffer, made.mask.buffer, ...Object.values(mesh).map((m) => m.vertices.buffer)] as Transferable[]];
 }
 
 self.onmessage = async ({ data }: MessageEvent) => {

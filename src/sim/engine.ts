@@ -1,7 +1,7 @@
 import { buildCity, type Mesh } from '../city/mesh';
 import { loadStreet, type StreetData } from '../data/tiles';
 import type { Cell, LngLat } from './geo';
-import type { SpeakerSize } from './loudness';
+import type { SpeakerSize, WindowState } from './loudness';
 import type { Building } from './raster';
 import { Stopped, WaveSolver } from './solver';
 import { Street, type Made, type Reading, type Suggestion } from './street';
@@ -98,13 +98,18 @@ export class Engine {
   async listen(id: number, cell: Cell, stop: Stop = () => false): Promise<Reading> {
     this.playing = id;
     const key = `${id}|${cell.x},${cell.y}`;
-    return this.heard.get(key) ?? this.queue(async () => this.heard.get(key) ?? this.heard.set(key, await this.at(id).street.listen(this.solver, cell, stop)), stop);
+    return this.heard.get(key) ?? this.queue(async () => {
+      const known = this.heard.get(key);
+      if (known) return known;
+      const began = performance.now(), reading = await this.at(id).street.listen(this.solver, cell, stop);
+      return this.heard.set(key, { ...reading, took: performance.now() - began });
+    }, stop);
   }
 
   /** A quick estimate, for devices that cannot run the waves while the speaker rolls. */
   guess(id: number, at: Cell): Reading { return this.at(id).street.guess(at); }
 
-  spot(id: number, now: Reading, protect: number, size: SpeakerSize, trim: number, tries: number, enough: number, onTry: (spot: Cell) => void, stop: Stop = () => false): Promise<Suggestion | null> {
-    return this.queue(() => this.at(id).street.kinderSpot(this.solver, now, protect, size, onTry, undefined, stop, trim, tries, enough), stop);
+  spot(id: number, now: Reading, protect: number, size: SpeakerSize, trim: number, tries: number, pane: WindowState, onTry: (spot: Cell) => void, stop: Stop = () => false): Promise<Suggestion | null> {
+    return this.queue(() => this.at(id).street.kinderSpot(this.solver, now, protect, size, onTry, undefined, stop, trim, tries, pane), stop);
   }
 }

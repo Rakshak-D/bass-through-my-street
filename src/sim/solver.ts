@@ -39,8 +39,9 @@ void main(){
 
 const SHOW = `#version 300 es
 precision highp float; precision highp sampler2D;
-uniform sampler2D uState,uTrace,uWall; uniform float uGain,uFade,uTime; uniform vec2 uSource; out vec4 o;
-float at(ivec2 q){ return texelFetch(uState,clamp(q,ivec2(0),ivec2(${N - 1})),0).r; }
+uniform sampler2D uState,uTrace,uWall; uniform float uGain,uFade,uTime,uPhase; uniform vec2 uSource; out vec4 o;
+// Between two steps, so the front glides however many steps a frame gets.
+float at(ivec2 q){ vec2 s=texelFetch(uState,clamp(q,ivec2(0),ivec2(${N - 1})),0).rg; return mix(s.g,s.r,uPhase); }
 void main(){
   ivec2 q=ivec2(gl_FragCoord.xy);
   if(texelFetch(uWall,q,0).r>.8){ o=vec4(0); return; }
@@ -51,7 +52,9 @@ void main(){
   vec2 tr=texelFetch(uTrace,q,0).rg;
   float age=tr.g>0.?uTime-tr.g:1e3;
   float glow=clamp((log(tr.r*(1.+far*.5)+1e-9)/log(10.)+1.6)/2.8,0.,1.);
-  float front=tr.g>0.?exp(-age*26.):0.;
+  // The very edge of the front fades in over a few metres, or it would show the grid.
+  float soft=smoothstep(0.,.012,age); glow*=soft;
+  float front=tr.g>0.?exp(-age*26.)*soft:0.;
   float crest=smoothstep(.10,.95,p), trough=smoothstep(.10,.95,-p);
   vec3 c=vec3(.62,.07,.40)*glow*(.55+.45*exp(-age*2.2));
   c+=vec3(1.,.36,.16)*front*glow;
@@ -59,6 +62,24 @@ void main(){
   vec2 g=min(vec2(q),vec2(${N - 1})-vec2(q)); float rim=smoothstep(8.,70.,min(g.x,g.y));
   float a=clamp(max(max(c.r,c.g),c.b)*1.15,0.,1.)*rim*uFade; o=vec4(min(c,vec3(1))*rim*uFade,a);
 }`;
+
+/** The same picture, moved over by whole cells: the city has been laid out again around a new middle. */
+const SHIFT = `#version 300 es
+precision highp float; precision highp sampler2D;
+uniform sampler2D uState,uTrace; uniform ivec2 uBy;
+layout(location=0) out vec4 oState; layout(location=1) out vec4 oTrace;
+void main(){
+  ivec2 q=ivec2(gl_FragCoord.xy)+uBy; bool on=all(greaterThanEqual(q,ivec2(0)))&&all(lessThan(q,ivec2(${N})));
+  oState=on?texelFetch(uState,q,0):vec4(0); oTrace=on?texelFetch(uTrace,q,0):vec4(0);
+}`;
+
+/** For every cell: 255 inside a wall, or which of its four sides touch one. The outermost ring is silent too, but nothing bounces off it. */
+export function wallMask(ids: Int32Array): Uint8Array {
+  const mask = new Uint8Array(N * N).fill(255);
+  for (let y = 1; y < N - 1; y++) for (let i = y * N + 1, end = i + N - 2; i < end; i++)
+    if (!ids[i]) mask[i] = (ids[i + 1] ? 1 : 0) | (ids[i - 1] ? 2 : 0) | (ids[i + N] ? 4 : 0) | (ids[i - N] ? 8 : 0);
+  return mask;
+}
 
 /** Steps aside for a moment. Timers are held back four milliseconds each time; messages are not. */
 const door = new MessageChannel(), waiting: (() => void)[] = [];
@@ -82,6 +103,11 @@ export class WaveSolver {
   private gl: WebGL2RenderingContext;
   private step: WebGLProgram;
   private show: WebGLProgram;
+  private slide: WebGLProgram | null = null;
+  private walls: Uint8Array | null = null;
+  private blank = false;
+  /** How far the picture is between the last two steps, 0 to 1. */
+  phase = 1;
   private uniforms = new Map<WebGLProgram, Map<string, WebGLUniformLocation | null>>();
   private wall: WebGLTexture;
   private sides: { state: WebGLTexture; trace: WebGLTexture; fbo: WebGLFramebuffer }[] = [];
@@ -135,14 +161,10 @@ export class WaveSolver {
     for (const c of [gl.BLEND, gl.DEPTH_TEST, gl.STENCIL_TEST, gl.SCISSOR_TEST, gl.CULL_FACE]) gl.disable(c);
   }
 
-  setWalls(ids: Int32Array) {
+  setWalls(mask: Uint8Array) {
     const { gl } = this;
-    const mask = new Uint8Array(N * N);
-    for (let i = 0; i < mask.length; i++) {
-      const x = i % N, y = (i / N) | 0;
-      // The outermost ring is silent, like the inside of a wall, but nothing bounces off it.
-      mask[i] = ids[i] || x < 1 || y < 1 || x > N - 2 || y > N - 2 ? 255 : Number(ids[i + 1]! > 0) | (Number(ids[i - 1]! > 0) << 1) | (Number(ids[i + N]! > 0) << 2) | (Number(ids[i - N]! > 0) << 3);
-    }
+    if (this.walls === mask) return;
+    this.walls = mask;
     gl.bindTexture(gl.TEXTURE_2D, this.wall);
     this.plainPixels();
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, N, N, gl.RED, gl.UNSIGNED_BYTE, mask);
@@ -159,6 +181,23 @@ export class WaveSolver {
       gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 0]);
       gl.clearBufferfv(gl.COLOR, 1, [0, 0, 0, 0]);
     }
+  }
+
+  /** Carries the waves over to a street laid out around another middle, `by` cells away. */
+  shift(by: Cell) {
+    const { gl } = this, from = this.sides[this.turn]!;
+    this.slide ??= this.program(SHIFT);
+    this.claim();
+    this.turn ^= 1;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.sides[this.turn]!.fbo);
+    gl.useProgram(this.slide);
+    this.bind(0, from.state);
+    this.bind(1, from.trace);
+    gl.uniform1i(this.spot(this.slide, 'uState'), 0);
+    gl.uniform1i(this.spot(this.slide, 'uTrace'), 1);
+    gl.uniform2i(this.spot(this.slide, 'uBy'), by.x, by.y);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    this.source = { x: this.source.x - by.x, y: this.source.y - by.y };
   }
 
   /** Another kick, without silencing the waves already on their way. */
@@ -239,8 +278,13 @@ export class WaveSolver {
     }
   }
 
+  /** Is there anything at all in the picture? */
+  get empty() { return this.blank; }
+
   draw(fade = 1) {
     const { gl } = this;
+    if (!fade && this.blank) return;
+    this.blank = !fade;
     const side = this.sides[this.turn]!;
     this.claim();
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.pictureFbo);
@@ -252,7 +296,8 @@ export class WaveSolver {
     gl.uniform1i(this.spot(this.show, 'uTrace'), 1);
     gl.uniform1i(this.spot(this.show, 'uWall'), 2);
     gl.uniform1f(this.spot(this.show, 'uGain'), 1.9);
-    gl.uniform1f(this.spot(this.show, 'uTime'), this.time);
+    gl.uniform1f(this.spot(this.show, 'uTime'), this.time - (1 - this.phase) * DT);
+    gl.uniform1f(this.spot(this.show, 'uPhase'), this.phase);
     gl.uniform2f(this.spot(this.show, 'uSource'), this.source.x, this.source.y);
     gl.uniform1f(this.spot(this.show, 'uFade'), fade);
     gl.drawArrays(gl.TRIANGLES, 0, 3);

@@ -16,13 +16,17 @@ export class Fader {
   private knob: HTMLElement;
   private sleeper: HTMLElement;
 
+  /** Goes up with every new move, so a slide gives way to a hand or to a newer slide. */
+  private move = 0;
+
   /** Slides there by itself, slowly enough to watch. */
   async glide(db: number, ms = 1100) {
-    const from = this.value, t0 = performance.now();
+    const from = this.value, t0 = performance.now(), mine = ++this.move;
     this.el.classList.add('auto');
     await new Promise<void>((done) => {
       const step = (now: number) => {
-        const t = Math.min(1, (now - t0) / ms);
+        if (mine !== this.move) return done();
+        const t = ms > 0 ? Math.min(1, Math.max(0, (now - t0) / ms)) : 1;
         this.value = from + (db - from) * (1 - (1 - t) ** 3);
         this.place();
         this.turned(this.value, false);
@@ -30,7 +34,7 @@ export class Fader {
       };
       requestAnimationFrame(step);
     });
-    this.el.classList.remove('auto');
+    if (mine === this.move) this.el.classList.remove('auto');
   }
 
   constructor(private el: HTMLElement, private turned: (db: number, byHand: boolean) => void) {
@@ -57,6 +61,8 @@ export class Fader {
 
   set(db: number, magnet = false) {
     let v = Math.max(LOWEST, Math.min(0, db));
+    this.move++;
+    this.el.classList.remove('auto');
     // The fader clicks into place where the last sleeper drops off.
     if (magnet && this.limit !== null && Math.abs(v - this.limit) < 1.6) v = this.limit;
     if (v === this.value) return;

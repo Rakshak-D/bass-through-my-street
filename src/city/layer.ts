@@ -1,7 +1,7 @@
 import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodInput, type Map as StreetMap } from 'maplibre-gl';
 import type { StreetData } from '../data/tiles';
 import { faceAtlas } from '../faces';
-import { CELL, N, type LngLat } from '../sim/geo';
+import { CELL, N, type Cell, type LngLat } from '../sim/geo';
 import type { Scene } from '../sim/raster';
 import { WaveSolver } from '../sim/solver';
 import { GROUND_STRIDE, HOME_STRIDE, ZZZ_STRIDE, streetSigns, type Mesh } from './mesh';
@@ -56,6 +56,7 @@ export class CityLayer implements CustomLayerInterface {
   detail = true;
   /** 0 lies the waves flat on the street, 1 stands them up. */
   relief = 0;
+  private haze = 0;
   /** How tall the waves stand: the speaker's size and the fader together. */
   loud = 1;
   /** The middle of the patch of waves that stands up, in metres. */
@@ -78,6 +79,10 @@ export class CityLayer implements CustomLayerInterface {
   private quick = 0;
   private values = new Float32Array(MAX_HOMES * 4);
   private dirty = false;
+  /** Homes whose next wave belongs to the latest kick, not to one already under way. */
+  private latest = new Uint8Array(MAX_HOMES);
+  private tallest = 60;
+  private grids = new Map<number, { vao: WebGLVertexArrayObject; count: number }>();
   private model: M4 | null = null;
   private view: M4 = new Float64Array(16);
   private last = 0;
@@ -135,10 +140,12 @@ export class CityLayer implements CustomLayerInterface {
   forget() {
     this.programs.clear();
     this.parts = {};
+    this.grids.clear();
     this.model = null;
   }
 
-  setStreet(data: StreetData, mesh: { homes: Mesh; ground: Mesh; zzz: Mesh }, scene: Scene) {
+  /** `carry` says which home each one was before, and how far the middle moved, so the show goes on while the city is laid out again. */
+  setStreet(data: StreetData, mesh: { homes: Mesh; ground: Mesh; zzz: Mesh }, scene: Scene, mask: Uint8Array, carry?: { from: Int32Array; by: Cell }) {
     const { gl } = this;
     const [lng, lat] = (this.center = data.center);
     const at = MercatorCoordinate.fromLngLat({ lng, lat });
@@ -156,12 +163,23 @@ export class CityLayer implements CustomLayerInterface {
     this.traffic.lay(data.roads, data.center, this.place, (x, y) => {
       const cx = Math.floor(x / CELL + half), cy = Math.floor(half - y / CELL);
       return cx < 0 || cy < 0 || cx >= N || cy >= N || scene.ids[cy * N + cx] === 0;
-    }, this.screen[0] < 860 ? 34 : 64);
+    }, this.screen[0] < 860 ? 34 : 64, carry && { x: carry.by.x * CELL, y: -carry.by.y * CELL });
     this.paintSigns(data);
-    this.values.fill(-200);
-    for (let i = 0; i < MAX_HOMES; i++) this.values[i * 4 + 2] = this.values[i * 4 + 3] = 1e6;
+    const v = this.values, old = carry && v.slice(), t = this.waves.time;
+    v.fill(-200);
+    for (let i = 0; i < MAX_HOMES; i++) v[i * 4 + 2] = v[i * 4 + 3] = 1e6;
+    if (carry && old) {
+      carry.from.forEach((j, i) => {
+        if (i >= MAX_HOMES) return;
+        if (j >= 0) for (let k = 0; k < 4; k++) v[i * 4 + k] = old[j * 4 + k]!;
+        // New to the picture, but the music has been playing there all along.
+        else v[i * 4 + 2] = t - 1;
+      });
+      this.waves.shift(carry.by);
+    }
     this.dirty = true;
-    this.waves.setWalls(scene.ids);
+    this.tallest = scene.buildings.reduce((h, b) => Math.max(h, b.height), 0);
+    this.waves.setWalls(mask);
     gl.bindVertexArray(null);
     this.map.triggerRepaint();
   }
@@ -198,7 +216,7 @@ export class CityLayer implements CustomLayerInterface {
   /** Better arrival times for a kick already on its way. Homes it has reached keep theirs. */
   correct(began: number, delay: Float32Array) {
     const v = this.values, t = this.waves.time, n = Math.min(delay.length, MAX_HOMES);
-    for (let i = 0; i < n; i++) if (v[i * 4 + 3]! > t) v[i * 4 + 3] = Math.max(t, began + delay[i]!);
+    for (let i = 0; i < n; i++) if (this.latest[i] && v[i * 4 + 3]! > t) v[i * 4 + 3] = Math.max(t, began + delay[i]!);
     this.dirty = true;
   }
 
@@ -208,7 +226,11 @@ export class CityLayer implements CustomLayerInterface {
     const t = this.waves.time;
     const n = Math.min(delay.length, MAX_HOMES);
     for (let i = 0; i < n; i++) {
-      if (v[i * 4 + 3]! <= t) v[i * 4 + 2] = v[i * 4 + 3]!;
+      const next = v[i * 4 + 3]!;
+      // One is already on its way there. Putting it off for every new kick would leave far homes waiting for ever.
+      if (next > t && next < 1e5) { this.latest[i] = 0; continue; }
+      if (next <= t) v[i * 4 + 2] = next;
+      this.latest[i] = 1;
       v[i * 4 + 3] = t + delay[i]!;
     }
     this.dirty = true;
@@ -245,8 +267,10 @@ export class CityLayer implements CustomLayerInterface {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
+    // Tilted far enough to see the horizon, the city needs one: ground that runs on into the haze.
+    this.haze = Math.max(this.relief, Math.min(1, Math.max(0, (this.map.getPitch() - 56) / 10)));
     this.use('base');
-    gl.uniform1f(this.at('base', 'uHalf'), this.relief > 0.02 ? 5000 : 1000);
+    gl.uniform1f(this.at('base', 'uHalf'), this.haze > 0.02 ? 5000 : 1000);
     gl.bindVertexArray(this.empty);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
@@ -264,12 +288,14 @@ export class CityLayer implements CustomLayerInterface {
     this.stage();
     this.shadows();
 
-    this.use('waves');
-    gl.uniform1f(this.at('waves', 'uHalf'), S.HALF);
-    gl.uniform1f(this.at('waves', 'uGlow'), 1 - this.relief * 0.45);
-    this.sample('waves', 'uPicture', 0, this.waves.picture);
-    gl.bindVertexArray(this.empty);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    if (!this.waves.empty) {
+      this.use('waves');
+      gl.uniform1f(this.at('waves', 'uHalf'), S.HALF);
+      gl.uniform1f(this.at('waves', 'uGlow'), 1 - this.relief * 0.45);
+      this.sample('waves', 'uPicture', 0, this.waves.picture);
+      gl.bindVertexArray(this.empty);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
 
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
@@ -286,10 +312,7 @@ export class CityLayer implements CustomLayerInterface {
     this.draw(homes);
     this.drawSolids();
 
-    if (this.relief > 0.02) {
-      gl.enable(gl.BLEND);
-      // Near crests hide far ones, or the waves look like broken glass.
-      gl.depthMask(true);
+    if (this.relief > 0.02 && !this.waves.empty) {
       this.use('swell');
       this.sample('swell', 'uPicture', 0, this.waves.picture);
       this.sample('swell', 'uState', 1, this.waves.water);
@@ -297,10 +320,17 @@ export class CityLayer implements CustomLayerInterface {
       gl.uniform1f(this.at('swell', 'uLoud'), this.loud);
       gl.uniform2f(this.at('swell', 'uMiddle'), this.patch.x, this.patch.y);
       gl.uniform2f(this.at('swell', 'uSource'), this.waves.at.x, this.waves.at.y);
-      const grid = this.detail ? 300 : 170;
-      gl.uniform1i(this.at('swell', 'uGrid'), grid);
-      gl.bindVertexArray(this.empty);
-      gl.drawArrays(gl.TRIANGLES, 0, grid * grid * 6);
+      gl.uniform1f(this.at('swell', 'uPhase'), this.waves.phase);
+      const side = this.detail && this.screen[0] >= 860 ? 260 : 170, grid = this.sheetOf(side);
+      gl.uniform1i(this.at('swell', 'uGrid'), side);
+      gl.bindVertexArray(grid.vao);
+      // First only how far away the water is, then its colour once per pixel. Seen through itself it looks like broken glass.
+      gl.colorMask(false, false, false, false);
+      gl.drawElements(gl.TRIANGLES, grid.count, gl.UNSIGNED_INT, 0);
+      gl.colorMask(true, true, true, true);
+      gl.enable(gl.BLEND);
+      gl.depthMask(false);
+      gl.drawElements(gl.TRIANGLES, grid.count, gl.UNSIGNED_INT, 0);
       gl.depthMask(true);
     }
     if (zzz) {
@@ -327,6 +357,25 @@ export class CityLayer implements CustomLayerInterface {
       this.draw(this.parts.sprites!);
     }
     gl.bindVertexArray(null);
+  }
+
+  /** A square sheet with `side` steps each way. Every corner is worked out once and shared by its six triangles. */
+  private sheetOf(side: number) {
+    let g = this.grids.get(side);
+    if (g) return g;
+    const { gl } = this, index = new Uint32Array(side * side * 6);
+    let k = 0;
+    for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) {
+      const a = y * (side + 1) + x, b = a + side + 1;
+      index[k++] = a; index[k++] = a + 1; index[k++] = b + 1; index[k++] = a; index[k++] = b + 1; index[k++] = b;
+    }
+    const vao = gl.createVertexArray()!;
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, index, gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+    this.grids.set(side, (g = { vao, count: k }));
+    return g;
   }
 
   /** One vertex array per kind over a shared instance buffer, so nothing is rebound while drawing. */
@@ -453,22 +502,30 @@ export class CityLayer implements CustomLayerInterface {
 
   /** Which home is under this screen point, walking down the line of sight. */
   homeAt(x: number, y: number, scene: Scene): number | null {
-    const c = this.map.getCanvas();
     const inverse = invert(this.view);
     if (!inverse) return null;
-    const nx = (x / c.clientWidth) * 2 - 1, ny = 1 - (y / c.clientHeight) * 2;
+    const nx = (x / this.screen[0]) * 2 - 1, ny = 1 - (y / this.screen[1]) * 2;
     const point = (z: number) => {
       const p = [0, 1, 2, 3].map((r) => inverse[r]! * nx + inverse[4 + r]! * ny + inverse[8 + r]! * z + inverse[12 + r]!);
       return p.slice(0, 3).map((q) => q / p[3]!) as [number, number, number];
     };
     const a = point(-1), b = point(1);
     const at = (h: number) => { const t = (a[2] - h) / (a[2] - b[2]); return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t] as const; };
-    for (let h = 60; h >= 0; h -= 0.75) {
+    for (let h = this.tallest; h >= 0; h -= 0.75) {
       const [px, py] = at(h);
       const cx = Math.floor(px / CELL + N / 2), cy = Math.floor(N / 2 - py / CELL);
       if (cx < 0 || cy < 0 || cx >= N || cy >= N) continue;
       const i = cy * N + cx;
       if (scene.ids[i] && scene.heights[i]! >= h) return scene.ids[i]! - 1;
+    }
+    return null;
+  }
+
+  /** The home under this point, or the closest one within `reach` pixels: fingers are wider than houses. */
+  homeNear(x: number, y: number, scene: Scene, reach: number): number | null {
+    for (let r = 0; r <= reach; r += 6) for (let a = 0; a < (r ? 10 : 1); a++) {
+      const i = this.homeAt(x + Math.cos(a * 0.628) * r, y + Math.sin(a * 0.628) * r, scene);
+      if (i !== null) return i;
     }
     return null;
   }
@@ -540,7 +597,8 @@ export class CityLayer implements CustomLayerInterface {
     gl.uniform1f(this.at(name, 'uClock'), this.clock);
     gl.uniform1f(this.at(name, 'uStill'), this.still ? 1 : 0);
     gl.uniform1f(this.at(name, 'uDetail'), this.detail ? 1 : 0);
-    gl.uniform1f(this.at(name, 'uHaze'), this.relief);
+    gl.uniform1f(this.at(name, 'uHaze'), this.haze);
+    gl.uniform1f(this.at(name, 'uUp'), this.relief);
   }
 
   private at(name: string, uniform: string) {

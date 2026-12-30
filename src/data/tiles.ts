@@ -52,19 +52,21 @@ export function tilesAround([lng, lat]: LngLat, halfMetres = SIZE_M / 2) {
   return out;
 }
 
+/** Longer than this and the map is not coming. Saying so beats a page that waits for ever. */
+const PATIENCE = 9000;
 let template: Promise<string> | null = null;
 function tileTemplate() {
-  template ??= fetch(TILEJSON)
+  template ??= fetch(TILEJSON, { signal: AbortSignal.timeout(PATIENCE) })
     .then((r) => { if (!r.ok) throw new Error(`Map service answered ${r.status}`); return r.json(); })
-    .then((j: { tiles: string[] }) => j.tiles[0]!)
+    .then((j: { tiles?: string[] }) => { if (!j.tiles?.[0]) throw new Error('The map service gave no tiles.'); return j.tiles[0]; })
     .catch((e) => { template = null; throw e; });
   return template;
 }
 
 /** Tiles shipped with the app, so the demo streets never depend on anyone's server. */
 let saved: Promise<Set<string>> | null = null;
-const savedTiles = () => (saved ??= fetch(`${import.meta.env.BASE_URL}tiles/index.json`)
-  .then((r) => (r.ok ? r.json() : [])).then((l: string[]) => new Set(l)).catch(() => new Set<string>()));
+const savedTiles = () => (saved ??= fetch(`${import.meta.env.BASE_URL}tiles/index.json`, { signal: AbortSignal.timeout(PATIENCE) })
+  .then((r) => { if (!r.ok) throw new Error('No saved list.'); return r.json(); }).then((l: string[]) => new Set(l)).catch(() => { saved = null; return new Set<string>(); }));
 
 const cache = new Map<string, Promise<Uint8Array>>();
 function tileBytes(x: number, y: number) {
@@ -75,7 +77,7 @@ function tileBytes(x: number, y: number) {
       const url = (await savedTiles()).has(key)
         ? `${import.meta.env.BASE_URL}tiles/${key}.bin`
         : (await tileTemplate()).replace('{z}', `${ZOOM}`).replace('{x}', `${x}`).replace('{y}', `${y}`);
-      const r = await fetch(url);
+      const r = await fetch(url, { signal: AbortSignal.timeout(PATIENCE) });
       if (!r.ok) throw new Error(`Map tile answered ${r.status}`);
       return new Uint8Array(await r.arrayBuffer());
     })();
@@ -90,7 +92,13 @@ export async function loadStreet(center: LngLat): Promise<StreetData> {
   const tiles = tilesAround(center, CITY_M);
   const bytes = await Promise.all(tiles.map(({ x, y }) => tileBytes(x, y)));
   const out: StreetData = { center, buildings: [], neighbours: [], flat: [], green: [], water: [], roads: [], names: [], quiet: [], known: [] };
-  bytes.forEach((b, i) => decode(b, tiles[i]!.x, tiles[i]!.y, out));
+  try {
+    bytes.forEach((b, i) => decode(b, tiles[i]!.x, tiles[i]!.y, out));
+  } catch (e) {
+    // Something else answered in the map's name, such as a café's sign-in page. Ask again next time.
+    for (const { x, y } of tiles) cache.delete(`${x}-${y}`);
+    throw e;
+  }
   const seen = new Set<string>();
   out.quiet = out.quiet.filter((q) => {
     const key = `${q.kind}|${q.name || q.at.join()}`;

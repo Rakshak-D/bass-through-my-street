@@ -5,6 +5,8 @@ export class Steering {
   private knob: HTMLElement;
   /** Fires on the first push, whatever it came from. */
   onStart: () => void = () => {};
+  /** The speaker in the middle was pressed. */
+  onMiddle: () => void = () => {};
 
   constructor(private pad: HTMLElement) {
     this.knob = pad.querySelector('.knob')!;
@@ -13,14 +15,28 @@ export class Steering {
       let x = (e.clientX - r.left) / r.width * 2 - 1, y = 1 - (e.clientY - r.top) / r.height * 2;
       const len = Math.hypot(x, y);
       if (len > 1) { x /= len; y /= len; }
-      this.thumb = len < 0.14 ? [0, 0] : [x, y];
+      this.thumb = len < (this.thumb[0] || this.thumb[1] ? 0.14 : 0.4) ? [0, 0] : [x, y];
       this.show();
-      if (len >= 0.14) this.onStart();
+      if (this.thumb[0] || this.thumb[1]) this.onStart();
     };
-    pad.addEventListener('pointerdown', (e) => { e.preventDefault(); pad.setPointerCapture(e.pointerId); pad.classList.add('held'); move(e); });
+    let down = 0, middle = false;
+    pad.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      pad.setPointerCapture(e.pointerId);
+      pad.classList.add('held');
+      down = performance.now();
+      move(e);
+      middle = !this.thumb[0] && !this.thumb[1];
+    });
     pad.addEventListener('pointermove', (e) => { if (pad.hasPointerCapture(e.pointerId)) move(e); });
     const drop = () => { this.thumb = [0, 0]; pad.classList.remove('held'); this.show(); };
-    pad.addEventListener('pointerup', drop);
+    pad.addEventListener('pointerup', () => {
+      const short = 190 - (performance.now() - down);
+      if (this.thumb[0] || this.thumb[1]) middle = false;
+      if (middle) this.onMiddle();
+      // A quick tap on an arrow still goes somewhere: one good step.
+      if (short > 0 && !middle) setTimeout(drop, short); else drop();
+    });
     pad.addEventListener('pointercancel', drop);
     addEventListener('blur', () => { this.keys.clear(); drop(); });
   }
@@ -49,6 +65,13 @@ export class Steering {
     const x = has('right') - has('left') + this.thumb[0], y = has('up') - has('down') + this.thumb[1];
     const len = Math.hypot(x, y);
     return len > 1 ? [x / len, y / len] : [x, y];
+  }
+
+  /** Lets go of everything. */
+  release() {
+    this.keys.clear();
+    this.thumb = [0, 0];
+    this.show();
   }
 
   turn() {

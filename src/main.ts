@@ -6,7 +6,6 @@ import { BEATS, Sound, type BeatName } from './audio';
 import { bedroom } from './bedroom';
 import { Cast } from './cast';
 import { CityLayer } from './city/layer';
-import { warmPlaces } from './data/gazetteer';
 import { DEMOS, type Found } from './data/places';
 import { clockLine, tonight, type Tonight } from './data/tonight';
 import type { QuietPlace, StreetData } from './data/tiles';
@@ -24,7 +23,8 @@ import { BANDS, SLEEP_LIMIT, SPEAKERS, WINDOW_LOSS, bandOf, inRoom, type Speaker
 import type { Building } from './sim/raster';
 import type { Laid } from './sim/engine';
 import { DT, Stopped, Unsupported } from './sim/solver';
-import { Street, type Reading } from './sim/street';
+import { Street, turnDown, type Reading } from './sim/street';
+import { Way } from './sim/way';
 import { Thinker } from './thinker';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -32,8 +32,10 @@ const calmMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const small = () => screen.w < 860;
 /** Sound is five times slower on screen, or the eye would miss it. */
 const SLOWER = 5;
-const KICK_S = 1.6;
-const DRIVE_KICK_S = 0.3;
+/** Seconds between kicks, in the waves' own slow time: with no music on, while rolling, and up on a roof. */
+const KICK_S = 0.9, DRIVE_KICK_S = 0.3, ROOF_KICK_S = 0.55;
+/** How far from the middle of the drawn city the map may wander, in metres. */
+const FENCE_M = 480;
 const DRIVE_MPS = 26;
 /** Closer to the edge than this and a fresh stretch of city is laid out ahead. */
 const EDGE_CELLS = 150;
@@ -41,7 +43,7 @@ const EDGE_CELLS = 150;
 interface State {
   /** The engine's own number for this street. */
   id: number;
-  data: StreetData; street: Street; place: string; size: SpeakerSize; added: Building[];
+  data: StreetData; street: Street; way: Way; place: string; size: SpeakerSize; added: Building[];
   /** What is on screen now, exact or guessed. */
   now: Reading | null;
   /** The last full wave run. */
@@ -49,7 +51,7 @@ interface State {
   home: number | null; quiet: QuietPlace | null; open: boolean; before: Reading | null; after: Reading | null;
   /** Where the fader stood before and after somebody was helped to sleep. */
   bass: [number, number];
-  /** Names on the map, by building. */
+  /** Homes somebody looked up by name. */
   names: Map<number, string>;
 }
 let state: State | null = null;
@@ -79,7 +81,14 @@ function say(text: string, ms = 4500) {
 const link = readLink();
 if (link || calmMotion) document.body.classList.remove('opening');
 const first = link?.center ?? DEMOS[0]!.center;
-const map = createMap(first);
+const map = createMap(first, (p) => {
+  // Before the street is laid, and while the camera stands on a roof, anything goes.
+  if (!state || lookout.away) return p;
+  const c = toCell(state.street.frame, p), off = metres(c, { x: N / 2, y: N / 2 });
+  if (off <= FENCE_M) return p;
+  const k = FENCE_M / off;
+  return toLngLat(state.street.frame, { x: N / 2 + (c.x - N / 2) * k, y: N / 2 + (c.y - N / 2) * k });
+});
 pinsOn(map);
 const city = new CityLayer(fatal);
 city.still = calmMotion;
@@ -110,12 +119,11 @@ function ready() {
   if (!b.disabled) return;
   b.disabled = false;
   b.querySelector('span')!.textContent = 'Play it loud';
-  // The place list is worth having before anyone types, once the street has its share of the line.
-  setTimeout(warmPlaces, 4000);
 }
 let opening = 0;
 let openedAt = 0;
-async function open(center: LngLat, place: string, wish: { speaker?: LngLat; home?: LngLat; size?: SpeakerSize; dare?: Dare | null } = {}) {
+/** Goes to another street. True once it is really on screen. */
+async function open(center: LngLat, place: string, wish: { speaker?: LngLat; home?: LngLat; size?: SpeakerSize; dare?: Dare | null } = {}): Promise<boolean> {
   const mine = ++opening;
   turn++;
   document.body.classList.add('loading');
@@ -126,30 +134,36 @@ async function open(center: LngLat, place: string, wish: { speaker?: LngLat; hom
   try {
     laid = await thinker.load(center);
   } catch (e) {
-    if (mine !== opening) return;
+    if (mine !== opening) return false;
     console.error(e);
     document.body.classList.remove('loading');
-    if (e instanceof Unsupported) return fatal(e);
-    if (state) return say('The map is not answering. Try again in a moment.');
-    if (center === DEMOS[0]!.center) return fatal(e);
-    say('That street would not load, so here is Indiranagar.', 7000);
-    return open(DEMOS[0]!.center, DEMOS[0]!.name);
+    if (e instanceof Unsupported || (!state && center === DEMOS[0]!.center)) fatal(e);
+    else if (state) say('The map is not answering. Try again in a moment.');
+    else {
+      say('That street would not load, so here is Indiranagar.', 7000);
+      await open(DEMOS[0]!.center, DEMOS[0]!.name);
+    }
+    return false;
   }
-  if (mine !== opening) return;
+  if (mine !== opening) return false;
   openedAt = performance.now();
   const { data } = laid;
   document.body.classList.remove('loading');
   ready();
+  if (outline) stopDrawing();
   leaveHome();
+  grounded();
   cast.hall = null;
   build(laid, place, wish.size ?? state?.size ?? 'dj');
-  const to = wish.speaker ?? onRoad(data, center) ?? center;
-  $('here').hidden = true;
-  map.setMaxBounds();
+  cast.size = state!.size;
+  if (started || place !== DEMOS[0]!.name) search.arrived(place);
+  // A link that was edited by hand may ask for a spot outside the square.
+  const to = (wish.speaker && inside(toCell(state!.street.frame, wish.speaker), 45) ? wish.speaker : null) ?? onRoad(data, center) ?? center;
+  hereIs(null);
   dare = wish.dare ?? null;
+  cast.theirs = dare ? to : null;
   void tellTime(center);
   const bird = { center: to, zoom: small() ? 16.3 : 17.05, pitch: 54, bearing: -22 };
-  if (lookout.up) await comeDown(0);
   // The very first picture is from the middle of the road, facing the speaker, with everyone asleep.
   const view = !started && !link && !calmMotion ? state!.street.view(state!.street.stand(to) ?? { x: N / 2, y: N / 2 }) : null;
   if (!(view && view.far > 30)) document.body.classList.remove('opening');
@@ -172,14 +186,32 @@ async function open(center: LngLat, place: string, wish: { speaker?: LngLat; hom
     if (i !== null) visit(i);
   }
   showDare();
+  return true;
 }
 
-function build({ id, data, buildings, made, mesh }: Laid, place: string, size: SpeakerSize, added: Building[] = []) {
-  const open = state?.open ?? true;
-  state = { id, data, street: new Street(data.center, buildings, made), place, size, added, now: null, reading: null, home: null, quiet: null, open, before: null, after: null, bass: [0, 0], names: new Map() };
-  for (const k of data.known) { const i = state.street.buildingAt(k.at); if (i !== null && !state.names.has(i)) state.names.set(i, k.name); }
-  city.setStreet(data, mesh, state.street.scene);
-  city.pick = city.hover = -1;
+/** Ends any flight to or from a roof, because the street below is about to change. */
+function grounded() {
+  if (!lookout.away) return;
+  lookout.cancel();
+  document.body.classList.remove('up', 'opening');
+  cast.signs = true;
+}
+
+function build({ id, data, buildings, made, mesh }: Laid, place: string, size: SpeakerSize, added: Building[] = [], rolling = false) {
+  const open = state?.open ?? true, old = rolling ? state : null;
+  const street = new Street(data.center, buildings, made);
+  state = { id, data, street, way: new Way(street, data.roads), place, size, added, now: null, reading: null, home: null, quiet: null, open, before: null, after: null, bass: [0, 0], names: new Map() };
+  bias = null;
+  let carry: { from: Int32Array; by: Cell } | undefined;
+  if (old) {
+    // The same homes, counted from another middle. Whoever was awake stays awake.
+    const c = toCell(old.street.frame, data.center), from = new Int32Array(buildings.length).fill(-1);
+    const key = (p: LngLat) => `${p[0].toFixed(6)},${p[1].toFixed(6)}`, where = new Map(state.street.centres.map((p, i) => [key(p), i]));
+    old.street.centres.forEach((p, j) => { const i = where.get(key(p)) ?? state!.street.buildingAt(p); if (i !== null) from[i] = j; });
+    carry = { from, by: { x: Math.round(c.x - N / 2), y: Math.round(c.y - N / 2) } };
+  }
+  city.setStreet(data, mesh, state.street.scene, state.street.mask, carry);
+  city.pick = city.hover = pinned = -1;
   quietPins.forEach((m) => m.remove());
   cast.quiet = data.quiet;
   cast.bed = cast.ghost = cast.nudge = null;
@@ -189,6 +221,8 @@ function build({ id, data, buildings, made, mesh }: Laid, place: string, size: S
     el.type = 'button';
     el.title = q.name || KIND_WORD[q.kind];
     el.setAttribute('aria-label', `Go inside: ${q.name || KIND_WORD[q.kind]}`);
+    el.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') { pinned = state?.street.nearestBuilding(q.at) ?? -1; peek(); } });
+    el.addEventListener('pointerleave', () => { pinned = -1; peek(); });
     el.addEventListener('click', (e) => {
       e.stopPropagation();
       const i = state?.street.nearestBuilding(q.at) ?? null;
@@ -197,6 +231,8 @@ function build({ id, data, buildings, made, mesh }: Laid, place: string, size: S
     });
     return new Pin(map, el).put(q.at);
   });
+  peek();
+  return carry;
 }
 
 /** What the bass is doing in a room, with the fader and the off switch counted in. */
@@ -221,19 +257,16 @@ async function settle(cell: Cell, known: Reading | null, drop = false) {
   at = { x: cell.x, y: cell.y };
   stand(s.street.lngLat(cell));
   if (drop) cast.play('drop');
-  city.waves.reset(cell);
+  // A fresh drop starts from silence. Otherwise the waves already out there roll on under the new ones.
+  if (drop) city.waves.reset(cell);
   if (!known) turnBusy = mine;
   // Real waves from the last few metres of the ride beat a guess from this exact spot.
   const near = s.now && !s.now.rough && metres(s.now.speaker, cell) < 4 ? s.now : null;
   show(known ?? near ?? s.street.guess(cell));
   if (drop) wake();
   if (on) kick();
-  const reading = known ?? (await think(async () => {
-    const t = performance.now();
-    const r = await thinker.listen(s.id, cell, job.signal);
-    solveMs = performance.now() - t;
-    return r;
-  }));
+  const reading = known ?? (await think(() => thinker.listen(s.id, cell, job.signal)));
+  if (reading?.took) solveMs = reading.took;
   if (turnBusy === mine) turnBusy = -1;
   if (!reading || mine !== turn || state !== s) return;
   s.reading = reading;
@@ -242,12 +275,13 @@ async function settle(cell: Cell, known: Reading | null, drop = false) {
   crowd();
   teach();
   writeLink();
-  // Once per stop, not once per frame of the counter.
-  $('spoken').textContent = `${s.street.awake(reading, s.size, fader.value)} homes awake`;
+  offerHere();
+  peek();
 }
 
 /** Puts a set of loudness readings on screen. */
 function show(r: Reading) {
+  r = steady(r);
   state!.now = r;
   city.setLevels(r.level);
   refresh();
@@ -255,11 +289,29 @@ function show(r: Reading) {
   map.triggerRepaint();
 }
 
+/**
+ * A quick guess is a few decibels off for some homes. Near the last full wave run
+ * that error is known, so it is taken out: the count rolls on instead of lurching.
+ */
+let bias: { at: Cell; by: Float32Array; all: number } | null = null;
+function anchor(true_: ArrayLike<number>, guess: Reading, known: (i: number) => boolean = () => true) {
+  const by = guess.level.map((l, i) => (known(i) ? true_[i]! - l : 0));
+  // Part of the error is shared by the whole neighbourhood and lasts. The rest belongs to this spot and fades on the way.
+  const near = [...by.keys()].filter(known).sort((a, b) => guess.level[b]! - guess.level[a]!).slice(0, 140);
+  bias = { at: { ...guess.speaker }, by, all: near.reduce((sum, i) => sum + by[i]!, 0) / (near.length || 1) };
+}
+function steady(r: Reading): Reading {
+  if (!r.rough || !bias) return r;
+  const k = Math.exp(-metres(r.speaker, bias.at) / 35), { by, all } = bias;
+  return { ...r, level: r.level.map((l, i) => l + all + (by[i]! - all) * k) };
+}
+
 /** The street starts asleep and the next wave wakes it, home by home. */
 function wake() {
   if (calmMotion) return;
   city.hush();
   waking = true;
+  wokenAt = -1;
   shownAwake = 0;
 }
 
@@ -291,8 +343,10 @@ let kickedAt = 0;
 let on = false;
 /** Has anyone pressed play yet? */
 let started = false;
+let startedAt = -1e9;
 /** A new wave is on its way out and people are counted as it reaches them. */
 let waking = false;
+let wokenAt = -1;
 let counted = 0;
 /** The wave run in progress, so a newer one can call it off. */
 let running: AbortController | null = null;
@@ -302,7 +356,6 @@ let flying = false;
 let glow = 0;
 let laying = false;
 let chase = 0;
-let lean = 1;
 /** How long one full wave run takes here, in milliseconds. */
 let solveMs = 1000;
 let solving = false;
@@ -313,7 +366,7 @@ let turnBusy = -1;
 const steering = new Steering($('pad'));
 const fader = new Fader($('fader'), (_, byHand) => {
   if (!state) return;
-  if (byHand) { callOff(); forgetAnswer(); }
+  if (byHand) { callOff(); forgetAnswer(); cast.coach = false; }
   refresh();
   writeLink();
   map.triggerRepaint();
@@ -332,6 +385,7 @@ function kick() {
   const cell = { x: Math.round(at.x), y: Math.round(at.y) };
   city.waves.kick(cell);
   kickedAt = city.waves.time;
+  if (waking && wokenAt < 0) wokenAt = kickedAt;
   city.setArrivals(s.now.arrival);
   if (!sound.playing) cast.play('kick');
 }
@@ -373,21 +427,21 @@ city.onTick = (dt) => {
   // With the music on, the next wave waits for the song's own beat.
   const beat = pulse > 0.45 && pulse > lastPulse + 0.02;
   lastPulse = pulse;
-  if (on && !flying && (moving ? age > DRIVE_KICK_S : lookout.up ? (age > 0.26 && beat) || age > 0.55 : sound.playing ? (age > KICK_S * 0.8 && beat) || age > KICK_S * 1.6 : age > KICK_S)) {
-    if (!moving && !lookout.up) city.waves.reset({ x: Math.round(at.x), y: Math.round(at.y) });
-    kick();
-  }
+  const wait = moving ? DRIVE_KICK_S : lookout.up ? ROOF_KICK_S : KICK_S;
+  if (on && !flying && (age > (sound.playing && !moving ? wait * 1.5 : wait) || (!moving && beat && age > wait * 0.6))) kick();
   glow = on && !flying ? 1 : Math.max(0, glow - dt * 1.6);
   if (glow > 0) {
     owed += dt / SLOWER / DT;
     const steps = Math.min(8, Math.floor(owed));
-    owed = Math.min(owed - steps, 4);
+    owed = Math.min(owed - steps, 1);
     if (steps) city.waves.advance(steps);
+    // What is left over is how far the picture sits between two steps, so the waves glide.
+    city.waves.phase = Math.min(1, owed);
   }
-  city.waves.draw(glow * Math.min(1, 0.3 + 0.7 * city.loud) * (moving || lookout.up ? 1 : Math.max(0, Math.min(1, (KICK_S * (sound.playing ? 0.8 : 1) - age) / 0.25))));
+  city.waves.draw(glow * Math.min(1, 0.3 + 0.7 * city.loud));
   if (waking && performance.now() - counted > 110) {
     counted = performance.now();
-    waking = on && age < 1.1;
+    waking = on && (wokenAt < 0 || city.waves.time - wokenAt < 1.1);
     refresh();
   }
   if (sound.playing || pulse > 0) {
@@ -414,6 +468,8 @@ city.onTick = (dt) => {
 };
 
 function drive(dt: number) {
+  // The camera is somebody else's until it has landed.
+  if (lookout.away) return;
   const s = state!;
   const turnBy = steering.turn();
   if (turnBy) map.setBearing(map.getBearing() + turnBy * dt * 80);
@@ -435,17 +491,15 @@ function drive(dt: number) {
   }
   if (!driving) startMoving();
   driving = true;
-  // Meet a wall and the speaker slides along it, like walking with your eyes on your phone.
-  const dx = (velocity[0] * dt) / CELL, dy = (-velocity[1] * dt) / CELL;
-  for (const bend of [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9, 1.2, -1.2, 1.45, -1.45]) {
-    const a = bend * lean, k = Math.max(0.35, Math.cos(a)), c = Math.cos(a) * k, d = Math.sin(a) * k;
-    const x = at.x + dx * c - dy * d, y = at.y + dx * d + dy * c;
-    if (!s.street.clear(x, y)) continue;
-    // Keep turning the way that worked, or a corner makes it dither.
-    if (bend < 0) lean = -lean;
-    at = { x, y };
-    break;
+  // It keeps to the road like a car, and finds its own way round the houses.
+  const way = s.way.on(at, Math.atan2(-velocity[1], velocity[0]), performance.now());
+  let went = false;
+  if (way !== null) {
+    const step = (speed * dt) / CELL, x = at.x + Math.cos(way) * step, y = at.y + Math.sin(way) * step;
+    if (s.street.clear(x, y)) { at = { x, y }; went = true; }
   }
+  // Boxed in on every side: step out to the nearest open bit of road.
+  if (!went && !s.street.clear(at.x, at.y)) at = s.street.stand(toLngLat(s.street.frame, at)) ?? at;
   at.x = Math.min(N - 45, Math.max(45, at.x));
   at.y = Math.min(N - 45, Math.max(45, at.y));
   const here = toLngLat(s.street.frame, at);
@@ -462,12 +516,17 @@ function drive(dt: number) {
   // Only chase the speaker once it leaves the middle of the view.
   const p = map.project(here), w = screen.w, h = screen.h;
   const ox = Math.max(0, Math.abs(p.x - w / 2) - w * 0.1) * Math.sign(p.x - w / 2), oy = Math.max(0, Math.abs(p.y - h * 0.46) - h * 0.08) * Math.sign(p.y - h * 0.46);
-  if (ox || oy) { const k = 1 - Math.exp(-dt * 5); map.panBy([ox * k, oy * k], { duration: 0 }); }
+  if (ox || oy) { const k = 1 - Math.exp(-dt * 9); map.panBy([ox * k, oy * k], { duration: 0 }); }
   live();
   if (Math.min(at.x, at.y, N - at.x, N - at.y) < EDGE_CELLS) void layAhead();
 }
 
 function startMoving() {
+  const s = state!;
+  if (s.now && !s.now.rough) anchor(s.now.level, s.street.guess(s.now.speaker));
+  mouse = null;
+  peek();
+  hereIs(null);
   turn++;
   running?.abort();
   waking = false;
@@ -493,7 +552,7 @@ function live() {
   const quick = solveMs > 380;
   void think(() => (quick ? thinker.guess(s.id, cell) : thinker.listen(s.id, cell))).then((r) => {
     solving = false;
-    if (!quick) solveMs = solveMs * 0.6 + (performance.now() - now) * 0.4;
+    if (r?.took) solveMs = solveMs * 0.6 + r.took * 0.4;
     if (r && state === s && (driving || dragging)) show(r);
   });
 }
@@ -508,20 +567,23 @@ async function lay(center: LngLat, added: Building[]) {
 async function layAhead() {
   if (laying) return;
   laying = true;
+  let again = 400;
   try {
     const old = state!;
-    const center = toLngLat(old.street.frame, at);
+    // Whole cells, so the waves on screen can be carried over exactly.
+    const center = toLngLat(old.street.frame, { x: Math.round(at.x), y: Math.round(at.y) });
     const laid = await lay(center, old.added), { data } = laid;
     if (state !== old) return;
     const where = toLngLat(old.street.frame, at);
     const home = old.home === null ? null : old.street.centres[old.home]!;
-    build(laid, roadName(data, where) ?? 'My street', old.size, old.added);
+    const place = roadName(data, where) ?? 'My street', carry = build(laid, place, old.size, old.added, true);
+    search.arrived(place);
     const s = state!;
     const cell = toCell(s.street.frame, where);
     at = s.street.clear(cell.x, cell.y) ? cell : s.street.stand(where) ?? cell;
-    city.waves.reset({ x: Math.round(at.x), y: Math.round(at.y) });
-    show(s.street.guess(at));
-    if (on) kick();
+    const guess = s.street.guess(at);
+    if (carry && old.now) { const was = old.now.level; anchor(Float32Array.from(carry.from, (j) => (j < 0 ? 0 : was[j]!)), guess, (i) => carry.from[i]! >= 0); }
+    show(guess);
     if (home) {
       const i = s.street.buildingAt(home);
       if (i === null) leaveHome();
@@ -531,8 +593,10 @@ async function layAhead() {
   } catch (e) {
     console.warn(e);
     say('The map ends here for now.');
+    // Probably offline. Asking on every frame would not help.
+    again = 8000;
   } finally {
-    setTimeout(() => (laying = false), 400);
+    setTimeout(() => (laying = false), again);
   }
 }
 
@@ -585,6 +649,7 @@ function watchSpeed(dt: number) {
 // ---------- numbers and faces ----------
 
 let shownAwake = 0;
+let speaking = 0;
 let counting = 0;
 function refresh() {
   const s = state;
@@ -594,13 +659,18 @@ function refresh() {
   for (const el of $('mix').children as Iterable<HTMLElement> & HTMLCollection) {
     const n = counts[(el as HTMLElement).dataset['band']!]!;
     (el as HTMLElement).style.flexGrow = `${n}`;
-    (el as HTMLElement).hidden = !n;
+    el.classList.toggle('none', !n);
     el.querySelector('b')!.textContent = `${n}`;
   }
   countTo(counts['awake']! + counts['shake']!);
   // A quick guess says so, until the full waves have run.
   $('count').classList.toggle('rough', !!s.now.rough);
   beaten(counts['awake']! + counts['shake']!);
+  // Only against the same speaker just as loud. Until then the badge waits.
+  if (dare) $('dare').classList.toggle('waits', !fair(dare));
+  // Read out once things hold still, not once per frame of the counter.
+  clearTimeout(speaking);
+  speaking = window.setTimeout(() => { $('spoken').textContent = `${counts['awake']! + counts['shake']!} homes awake`; }, 900);
   document.querySelectorAll<HTMLElement>('[data-size]').forEach((b) => b.setAttribute('aria-pressed', `${b.dataset['size'] === s.size}`));
   const nobody = !(counts['awake']! + counts['shake']!);
   $('count').classList.toggle('zero', nobody);
@@ -617,12 +687,13 @@ function refresh() {
     $('up-mood').innerHTML = `${face(band.key)}<strong>${on ? band.label : 'Fast asleep'}</strong>`;
   }
   box.classList.toggle('shut', !s.open);
+  box.dataset['stack'] = s.size;
   // Nobody needs rescuing if they are asleep already.
-  $('kinder').hidden = on && db < SLEEP_LIMIT - 0.05;
+  $('kinder').hidden = !on || db < SLEEP_LIMIT - 0.05;
   $('window').setAttribute('aria-pressed', `${s.open}`);
   $('window').setAttribute('aria-label', s.open ? 'Window open. Press to shut it.' : 'Window shut. Press to open it.');
   const away = Math.round(metres(s.now.speaker, toCell(s.street.frame, s.street.centres[s.home]!)));
-  const name = s.quiet?.name || s.names.get(s.home) || roadName(s.data, s.street.centres[s.home]!);
+  const name = s.names.get(s.home) || s.quiet?.name || roadName(s.data, s.street.centres[s.home]!);
   $('home-where').textContent = `${name ? `${name}, ` : ''}${away} m away${s.quiet && s.quiet.kind !== 'worship' && away <= 100 ? '. May be a silence zone' : ''}`;
   listen();
 }
@@ -638,8 +709,10 @@ function countTo(n: number) {
   step();
 }
 
+/** Where your ears are: the home under the mouse, else the one you are visiting, else beside the speaker. */
+const ears = () => (city.hover >= 0 && !lookout.up ? city.hover : state?.home ?? null);
 /** Puts your ears in a home, on its roof, or back beside the speaker. */
-function listen(i = state?.home ?? null) {
+function listen(i = ears()) {
   const s = state;
   if (!s?.now || i === null) return sound.listenFrom({ ear: 'street', db: fader.value });
   const home = city.place(s.street.centres[i]!), box = city.place(toLngLat(s.street.frame, at));
@@ -664,15 +737,23 @@ function visit(i: number, quiet: QuietPlace | null = null) {
   city.pick = i;
   cast.bed = { at: s.street.centres[i]!, mood: bandOf(heard(i)).key };
   cast.play('bed');
-  const wasHidden = $('home').hidden;
+  const wasHidden = $('home').hidden || !!leaving;
+  leaving?.cancel();
+  leaving = null;
   $('home').hidden = false;
   document.body.classList.add('has-home');
   $('home').dataset['band'] = '';
   refresh();
   crowd();
   writeLink();
-  if (wasHidden) frameHome();
+  if (wasHidden) {
+    if (small() && !lookout.away) { const c = map.getCenter(); seat = { center: [c.lng, c.lat], zoom: map.getZoom(), pitch: map.getPitch(), bearing: map.getBearing() }; }
+    frameHome();
+  }
 }
+/** Where the camera was before a phone made room for the bedroom. Forgotten once a finger moves the map. */
+let seat: { center: [number, number]; zoom: number; pitch: number; bearing: number } | null = null;
+let leaving: Animation | null = null;
 
 /** On a phone the bedroom covers half the map, so keep the speaker and the home in what is left. */
 function frameHome() {
@@ -683,13 +764,26 @@ function frameHome() {
   map.easeTo({ center: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], offset: innerWidth > innerHeight ? [-$('home').offsetWidth / 2, 20] : [-innerWidth * 0.12, free * 0.62 - innerHeight / 2], duration: calmMotion ? 0 : 600 });
 }
 
-function leaveHome() {
+function leaveHome(back = false) {
   callOff();
-  $('home').hidden = true;
+  const card = $('home');
+  if (!card.hidden && !leaving) {
+    if (calmMotion || !back) card.hidden = true;
+    else {
+      const out = (leaving = card.animate([{}, small() ? { transform: 'translateY(100%)' } : { transform: 'translateX(24px) scale(.96)', opacity: 0 }], { duration: 170, easing: 'cubic-bezier(.4, 0, 1, 1)' }));
+      out.onfinish = () => { card.hidden = true; leaving = null; };
+    }
+  }
+  if (back) {
+    if (seat && small()) map.easeTo({ ...seat, duration: calmMotion ? 0 : 500 });
+    writeLink();
+  }
+  seat = null;
   document.body.classList.remove('has-home');
   cast.bed = null;
   city.pick = -1;
-  if (state) { state.home = state.quiet = null; state.before = state.after = null; }
+  if (state) state.home = state.quiet = null;
+  forgetAnswer();
   crowd();
   listen();
 }
@@ -711,8 +805,16 @@ function teach() {
 /** Up the stairs to the terrace of the home you are visiting. */
 async function climb() {
   const s = state;
-  if (!s || s.home === null || lookout.up) return;
+  if (!s || lookout.up) return;
+  if (s.home === null) return say('Press a home first. Then V takes you up to their roof.');
   if (!on) void power(true);
+  steering.release();
+  velocity = [0, 0];
+  if (driving) {
+    driving = cast.rolling = false;
+    void settle({ x: Math.round(at.x), y: Math.round(at.y) }, null);
+  }
+  hoverTo(-1);
   const you = toLngLat(s.street.frame, at), roof = city.place(s.street.centres[s.home]!), box = city.place(you);
   const height = s.street.scene.buildings[s.home]!.height;
   const far = Math.hypot(box.x - roof.x, box.y - roof.y) || 1;
@@ -764,7 +866,8 @@ function callOff(why = 'changed') {
 
 async function letThemSleep() {
   const s = state;
-  if (!s?.reading || s.home === null || driving) return;
+  if (!s?.reading || driving) return;
+  if (s.home === null) return say('Press a home first. Then K finds a spot where they can sleep.');
   const button = $<HTMLButtonElement>('kinder'), word = button.querySelector('span')!;
   if (button.hidden) return;
   // Pressing it again calls the search off.
@@ -777,10 +880,10 @@ async function letThemSleep() {
   auditioning = true;
   // Every spot the search tries appears on the street, so you watch it think.
   const tries = Math.max(2, Math.min(12, Math.round(8000 / solveMs)));
-  const enough = SLEEP_LIMIT - 1 - full - (loud(start) - start.level[home]!);
+  const pane = s.open ? 'open' : 'closed';
   let n = 0;
   word.textContent = 'Trying spots';
-  const found = await think(() => thinker.spot(s.id, start, home, s.size, full, tries, enough, (spot) => {
+  const found = await think(() => thinker.spot(s.id, start, home, s.size, full, tries, pane, (spot) => {
     if (job.signal.aborted) return;
     word.textContent = `Trying spot ${++n}`;
     cast.ghost = s.street.lngLat(spot);
@@ -793,9 +896,8 @@ async function letThemSleep() {
   s.bass = [full, full];
   if (found) await go(found.reading);
   if (state !== s || s.home !== home || !s.after) return;
-  // If moving is not enough, turn it down as well, just until they drop off.
-  const over = loud(s.after) + fader.value - (SLEEP_LIMIT - 0.1);
-  const down = over > 0 && fader.value - over >= LOWEST ? over : 0;
+  // Turned down just until they drop off, and until nobody who slept before is up because of the move.
+  const down = Math.min(full - LOWEST, found ? found.down : turnDown(start.level, start.level, s.size, full, home, pane));
   if (down) await fader.glide(full - down, calmMotion ? 0 : 1300);
   if (state !== s || s.home !== home || !s.after) return;
   s.bass = [full, fader.value];
@@ -850,7 +952,7 @@ async function share() {
   if (!s?.reading) return;
   saveLink();
   const awake = s.street.awake(s.reading, s.size, fader.value);
-  const url = `${location.origin}${location.pathname}${location.hash}&beat=${awake}`;
+  const url = `${location.origin}${location.pathname}#${linkTo({ beat: awake, size: s.size, bass: fader.value })}`;
   const text = `My speaker keeps ${awake} homes awake${s.place ? ` in ${s.place}` : ''}. Can you do better?`;
   try {
     const blob = await poster({ street: s.street, before: s.before ?? s.reading, after: s.after === s.before && s.bass[0] === s.bass[1] ? null : s.after, home: s.home, size: s.size, trim: s.after ? s.bass[0] : fader.value, trimAfter: s.bass[1], place: s.place });
@@ -879,14 +981,18 @@ let dare: Dare | null = null;
 function showDare() {
   const box = $('dare');
   box.hidden = !dare;
+  box.title = 'Same speaker, just as loud';
   if (dare) box.textContent = `Beat ${dare.beat}`;
   box.classList.remove('won');
 }
+/** The same speaker, at least as loud as theirs. */
+const fair = (d: Dare) => !!state && on && state.size === d.size && fader.value >= d.bass - 0.2;
 function beaten(awake: number) {
   const s = state;
-  if (!dare || !s?.reading || s.now !== s.reading || !on || waking || driving || dragging || s.size !== dare.size || fader.value < dare.bass - 0.2 || awake >= dare.beat) return;
+  if (!dare || !s?.reading || s.now !== s.reading || !fair(dare) || waking || driving || dragging || awake >= dare.beat) return;
   const by = dare.beat - awake;
   dare = { ...dare, beat: awake };
+  writeLink();
   $('dare').textContent = `${awake} is yours`;
   $('dare').classList.add('won');
   cast.play('cheer');
@@ -946,13 +1052,18 @@ function writeLink() {
 }
 function saveLink() {
   clearTimeout(linking);
-  const s = state;
-  if (!s?.now) return;
+  if (!state?.now) return;
+  try { history.replaceState(null, '', `#${linkTo(dare)}`); } catch { /* asked too often: the next one will do */ }
+}
+/** Everything needed to see this street again, and the dare that goes with it. */
+function linkTo(beat: Dare | null) {
+  const s = state!;
   const f = (p: LngLat) => `${p[1].toFixed(5)},${p[0].toFixed(5)}`;
-  const q = new URLSearchParams({ at: f(s.data.center), speaker: f(s.street.lngLat(s.now.speaker)), size: s.size, place: s.place });
+  const q = new URLSearchParams({ at: f(s.data.center), speaker: f(s.street.lngLat(s.now!.speaker)), size: s.size, place: s.place });
   if (fader.value) q.set('bass', fader.value.toFixed(1));
   if (s.home !== null) q.set('home', f(s.street.centres[s.home]!));
-  try { history.replaceState(null, '', `#${q}`); } catch { /* asked too often: the next one will do */ }
+  if (beat) { q.set('beat', `${beat.beat}`); q.set('with', `${beat.size},${beat.bass.toFixed(1)}`); }
+  return q;
 }
 // Somebody pasted another link into this tab.
 addEventListener('hashchange', () => location.reload());
@@ -966,8 +1077,10 @@ function readLink() {
   const center = point('at');
   if (!center) return null;
   const size = q.get('size'), bass = Number(q.get('bass'));
-  const beat = Number(q.get('beat')), speakerSize = size && Object.hasOwn(SPEAKERS, size) ? (size as SpeakerSize) : 'dj';
-  return { dare: q.has('beat') && beat > 0 && beat < 9999 ? { beat: Math.round(beat), size: speakerSize, bass: Number.isFinite(bass) ? bass : 0 } : null, bass: Number.isFinite(bass) ? bass : 0, center, place: (q.get('place') ?? 'My street').slice(0, 80), speaker: point('speaker'), home: point('home'), size: size && Object.hasOwn(SPEAKERS, size) ? (size as SpeakerSize) : undefined };
+  const known = (k: string | null | undefined) => (k && Object.hasOwn(SPEAKERS, k) ? (k as SpeakerSize) : undefined);
+  // Older links say nothing about the dare's own speaker: it is the one in the link.
+  const beat = Number(q.get('beat')), [withSize, withBass] = (q.get('with') ?? '').split(','), theirBass = Number(withBass || bass);
+  return { dare: q.has('beat') && beat > 0 && beat < 9999 ? { beat: Math.round(beat), size: known(withSize) ?? known(size) ?? 'dj', bass: Number.isFinite(theirBass) ? theirBass : 0 } : null, bass: Number.isFinite(bass) ? bass : 0, center, place: (q.get('place') ?? 'My street').slice(0, 80), speaker: point('speaker'), home: point('home'), size: known(size) };
 }
 
 // ---------- controls ----------
@@ -980,9 +1093,8 @@ const search = new Search($<HTMLFormElement>('search'), $<HTMLInputElement>('q')
   go: (f: Found) => void (async () => {
     const hall = f.kind === 'hall';
     // Nobody books a hall for a house party.
-    if (hall) cast.size = 'wedding';
-    await open(f.at, [f.title, f.detail === 'On this map' ? '' : f.detail.split(', ')[0]].filter(Boolean).join(', '), hall ? { size: 'wedding' } : {});
-    if (hall && state) { cast.hall = f.at; say(`A wedding stack at ${f.title}. Whose sleep matters?`, 6000); }
+    const there = await open(f.at, [f.title, f.detail === 'On this map' ? '' : f.detail.split(', ')[0]].filter(Boolean).join(', '), hall ? { size: 'wedding' } : {});
+    if (hall && there) { cast.hall = f.at; say(`A wedding stack at ${f.title}. Whose sleep matters?`, 6000); }
   })(),
   warm: (at) => void thinker.load(at).catch(() => {}),
 });
@@ -1004,6 +1116,7 @@ function resize(size: SpeakerSize) {
   state.size = size;
   forgetAnswer();
   cast.size = size;
+  cast.coach = false;
   cast.play('drop');
   refresh();
   crowd();
@@ -1024,6 +1137,7 @@ async function power(next: boolean) {
   $('start').hidden = true;
   if (!started) {
     started = true;
+    startedAt = performance.now();
     // The first wave rolls past you, then the camera lifts to show how far it goes.
     const rise = document.body.classList.contains('opening') ? 2300 : 0;
     if (rise) setTimeout(() => void comeDown(2300), rise);
@@ -1056,7 +1170,7 @@ $('start').addEventListener('click', () => void power(true));
 for (const t of ['pointerup', 'keydown']) addEventListener(t, () => { if (on) sound.nudge(); }, { passive: true });
 $('listen').addEventListener('click', () => void power(!on));
 $('kinder').addEventListener('click', () => void letThemSleep());
-$('home-close').addEventListener('click', () => { leaveHome(); writeLink(); });
+$('home-close').addEventListener('click', () => leaveHome(true));
 $('window').addEventListener('click', () => {
   if (!state) return;
   state.open = !state.open;
@@ -1118,6 +1232,17 @@ addEventListener('drop', (e) => { e.preventDefault(); $('dropzone').hidden = tru
 
 const truth = $<HTMLDialogElement>('truth');
 $('about').addEventListener('click', () => { truth.showModal(); truth.scrollTop = 0; });
+$('check').addEventListener('click', async () => {
+  const button = $<HTMLButtonElement>('check'), out = $('checked');
+  button.disabled = true;
+  out.hidden = false;
+  out.textContent = 'Sending one kick across an empty square…';
+  try {
+    const { speed, doubling } = await (await import('./check')).checkWaves();
+    out.innerHTML = `<strong>${speed.toFixed(1)} m/s.</strong> Real sound does 343. <strong>${doubling.toFixed(2)} dB</strong> quieter at twice the distance. A flat wave should lose 3.01.`;
+  } catch { out.textContent = 'The test could not run on this device.'; }
+  button.disabled = false;
+});
 $('truth-close').addEventListener('click', () => truth.close());
 truth.addEventListener('click', (e) => { if (e.target === truth) truth.close(); });
 
@@ -1199,7 +1324,13 @@ speaker.drag({
     live();
     if (Math.min(at.x, at.y, N - at.x, N - at.y) < EDGE_CELLS / 2) void layAhead();
   },
-  tap() { void power(!on); },
+  tap(x, y) {
+    const i = city.homeAt(x, y, state!.street.scene);
+    // Their windows show past the speaker. Pressing one is pressing the home.
+    if (i !== null) visit(i);
+    else if (!on) void power(true);
+    else cast.play('kick');
+  },
   end(p) {
     dragging = false;
     cast.rolling = false;
@@ -1208,10 +1339,16 @@ speaker.drag({
   },
 });
 
+/** Offers to bring the speaker to the middle of the view, or to the spot that was pressed. */
+let hereAt: LngLat | null = null;
+function hereIs(where: LngLat | null, show = !!where) {
+  hereAt = where;
+  $('here').hidden = !show;
+}
 $('here').addEventListener('click', () => {
-  const c = map.getCenter();
-  $('here').hidden = true;
-  void moveTo([c.lng, c.lat]);
+  const c = map.getCenter(), where: LngLat = hereAt ?? [c.lng, c.lat];
+  hereIs(null);
+  void moveTo(where);
 });
 /** Picks the speaker up here and drops it there. The old street goes quiet before the new one is even ready. */
 async function moveTo(where: LngLat) {
@@ -1220,6 +1357,7 @@ async function moveTo(where: LngLat) {
   running?.abort();
   callOff();
   leaveHome();
+  grounded();
   taught.drive = true;
   cast.coach = false;
   flying = true;
@@ -1232,10 +1370,16 @@ async function moveTo(where: LngLat) {
   try {
     const added = state!.added, laid = await lay(where, added);
     if (mine !== opening) return;
-    build(laid, roadName(laid.data, where) ?? 'My street', state!.size, added);
+    const place = roadName(laid.data, where) ?? 'My street';
+    build(laid, place, state!.size, added);
+    search.arrived(place);
+    const p = map.project(where);
+    if (Math.abs(p.x - screen.w / 2) > screen.w * 0.25 || Math.abs(p.y - screen.h / 2) > screen.h * 0.22) map.easeTo({ center: where, duration: calmMotion ? 0 : 700 });
     flying = false;
-    const landing = settle(state!.street.stand(where) ?? { x: N / 2, y: N / 2 }, null);
+    const cell = state!.street.stand(where) ?? { x: N / 2, y: N / 2 };
+    city.waves.reset(cell);
     wake();
+    const landing = settle(cell, null);
     if (!started) void power(true);
     await landing;
   } catch (e) {
@@ -1249,22 +1393,25 @@ async function moveTo(where: LngLat) {
   }
 }
 let ahead = 0;
-map.on('moveend', () => {
-  if (!state || driving || lookout.up) return;
+function offerHere() {
+  if (!state || driving || dragging || lookout.away) return;
+  const box = map.project(toLngLat(state.street.frame, at));
+  // Lost sight of it? The pad's middle glows, and pressing it takes you back.
+  $('pad').classList.toggle('lost', box.x < 0 || box.y < 0 || box.x > screen.w || box.y > screen.h);
   const c = map.getCenter();
   const p = toCell(state.street.frame, [c.lng, c.lat]);
   const far = metres(p, at) >= 230 && !outline;
-  $('here').hidden = !far;
+  hereIs(null, far);
   // Lay the street out before anyone asks for it, so the drop is instant.
   clearTimeout(ahead);
   if (far) ahead = window.setTimeout(() => void thinker.load([c.lng, c.lat]).catch(() => {}), 180);
-  // The drawn city is a kilometre wide island. Do not let anyone sail off it.
-  const off = metres(p, { x: N / 2, y: N / 2 });
-  if (off > 820) {
-    const k = 800 / off;
-    map.easeTo({ center: toLngLat(state.street.frame, { x: N / 2 + (p.x - N / 2) * k, y: N / 2 + (p.y - N / 2) * k }), duration: 400 });
-  }
-});
+}
+map.on('moveend', () => { offerHere(); peek(); });
+map.on('movestart', (e) => { if ((e as { originalEvent?: Event }).originalEvent) seat = null; });
+steering.onMiddle = () => {
+  if (!state || lookout.away) return;
+  map.easeTo({ center: toLngLat(state.street.frame, at), zoom: Math.max(map.getZoom(), small() ? 16.3 : 16.9), duration: calmMotion ? 0 : 800 });
+};
 
 const typing = (e: Event) => (e.target as Element).closest?.('input:not([type=file]), dialog');
 addEventListener('keydown', (e) => {
@@ -1274,7 +1421,7 @@ addEventListener('keydown', (e) => {
   if (e.repeat) return;
   const size = { Digit1: 'party', Digit2: 'dj', Digit3: 'wedding' }[e.code] as SpeakerSize | undefined;
   if (size) resize(size);
-  else if (e.code === 'Space' && !(e.target as Element).closest?.('button')) { e.preventDefault(); void power(!on); }
+  else if (e.code === 'Space' && !(e.target as Element).closest?.('button, input')) { e.preventDefault(); void power(!on); }
   else if (e.key === '-' || e.key === '=' || e.key === '+') fader.set(fader.value + (e.key === '-' ? -2 : 2));
   else if (e.code === 'KeyK') void letThemSleep();
   else if (e.code === 'KeyV') void climb();
@@ -1282,7 +1429,7 @@ addEventListener('keydown', (e) => {
   else if (e.key === 'Escape') {
     if (outline) stopDrawing();
     else if (!$('song-list').hidden) songList(false);
-    else if (state?.home != null) leaveHome();
+    else if (state?.home != null) leaveHome(true);
   }
 });
 addEventListener('keyup', (e) => { steering.key(e.code, false); });
@@ -1295,35 +1442,59 @@ map.on('click', (e: MapMouseEvent) => {
     outline.push([e.lngLat.lng, e.lngLat.lat]);
     return sketch();
   }
-  const i = city.homeAt(e.point.x, e.point.y, s.street.scene);
-  if (i !== null) visit(i);
-  else if (s.home !== null && !s.after) { leaveHome(); writeLink(); }
+  // The second half of a double press on the start button is not a visit.
+  if (performance.now() - startedAt < 450) return;
+  const i = city.homeNear(e.point.x, e.point.y, s.street.scene, touching ? 18 : 0);
+  if (i !== null) return visit(i);
+  if (s.home !== null) return leaveHome(true);
+  // Beyond the square nothing is worked out yet. Say so by offering to bring the speaker over.
+  const spot: LngLat = [e.lngLat.lng, e.lngLat.lat];
+  if (!inside(toCell(s.street.frame, spot), 40)) hereIs(spot);
+});
+map.on('dblclick', (e: MapMouseEvent) => {
+  // Two quick presses on a home mean that home, not a closer look at the street.
+  if (state && !lookout.up && city.homeNear(e.point.x, e.point.y, state.street.scene, touching ? 18 : 0) !== null) e.preventDefault();
 });
 
-/** With the music on, a mouse becomes an ear: every home you pass over plays its own sound. */
+/**
+ * With the music on, a mouse becomes an ear: every home you pass over plays its own sound.
+ * The last place of the mouse is kept, so when the map or the street moves under a resting
+ * mouse the right home is found again without waiting for it to stir.
+ */
+let mouse: { x: number; y: number } | null = null;
+/** The building a sign on the map stands for, while the mouse is on that sign. */
+let pinned = -1;
 let peeking = 0;
-map.on('mouseout', () => {
-  if (city.hover < 0) return;
-  city.hover = -1;
-  listen();
-});
-map.on('mousemove', (e) => {
-  if (outline || !state?.now || peeking || lookout.up) return;
-  peeking = requestAnimationFrame(() => {
+let touching = false;
+const ground = map.getCanvasContainer();
+addEventListener('pointerdown', (e) => { touching = e.pointerType !== 'mouse'; }, { capture: true, passive: true });
+ground.addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  // With a button held the hand is moving the map, not looking around.
+  mouse = e.buttons ? null : { x: e.clientX, y: e.clientY };
+  if (mouse) peek();
+}, { passive: true });
+ground.addEventListener('pointerup', (e) => { if (e.pointerType === 'mouse') { mouse = { x: e.clientX, y: e.clientY }; peek(); } }, { passive: true });
+ground.addEventListener('pointerleave', () => { mouse = null; peek(); });
+function peek() {
+  peeking ||= requestAnimationFrame(() => {
     peeking = 0;
-    const s = state!;
-    const i = map.isMoving() ? null : city.homeAt(e.point.x, e.point.y, s.street.scene);
-    city.hover = i ?? -1;
-    map.getCanvas().style.cursor = i === null ? '' : 'pointer';
-    if (s.home !== null || !s.now || !sound.playing) return;
-    listen(i);
+    const s = state, looking = s?.now && !outline && !lookout.away && !dragging && !flying;
+    hoverTo(!looking || !mouse ? -1 : pinned >= 0 ? pinned : city.homeAt(mouse.x, mouse.y, s.street.scene) ?? -1);
   });
-});
+}
+function hoverTo(i: number) {
+  if (city.hover === i) return;
+  city.hover = i;
+  map.getCanvas().style.cursor = outline ? 'crosshair' : i < 0 ? '' : 'pointer';
+  listen();
+  map.triggerRepaint();
+}
 
 /** Turn your head and the speaker moves to your other ear. */
 let turned = 0;
 map.on('rotate', () => {
-  if (!state || state.home === null || performance.now() - turned < 90) return;
+  if (ears() === null || performance.now() - turned < 90) return;
   turned = performance.now();
   listen();
 });
@@ -1339,7 +1510,7 @@ map.on('webglcontextrestored', () => void think(async () => {
   if (!s) return;
   const { mesh } = await (s.added.length ? thinker.extend(s.id, s.added) : thinker.load(s.data.center));
   if (state !== s) return;
-  city.setStreet(s.data, mesh, s.street.scene);
+  city.setStreet(s.data, mesh, s.street.scene, s.street.mask);
   if (s.now) { city.setLevels(s.now.level); if (on) kick(); }
   map.triggerRepaint();
 }));
