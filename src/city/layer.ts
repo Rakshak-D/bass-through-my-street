@@ -2,9 +2,9 @@ import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodI
 import type { StreetData } from '../data/tiles';
 import { faceAtlas } from '../faces';
 import { CELL, N, type LngLat } from '../sim/geo';
-import type { Building, Scene } from '../sim/raster';
+import type { Scene } from '../sim/raster';
 import { WaveSolver } from '../sim/solver';
-import { GROUND_STRIDE, HOME_STRIDE, ZZZ_STRIDE, buildCity, streetSigns, type Mesh } from './mesh';
+import { GROUND_STRIDE, HOME_STRIDE, ZZZ_STRIDE, streetSigns, type Mesh } from './mesh';
 import * as S from './shaders';
 import { SPRITE_STRIDE, spriteMesh, spriteSheet, type Sprite } from './sprites';
 
@@ -43,6 +43,12 @@ export class CityLayer implements CustomLayerInterface {
   fade = 1;
   still = false;
   detail = true;
+  /** 0 lies the waves flat on the street, 1 stands them up. */
+  relief = 0;
+  /** How tall the waves stand: the speaker's size and the fader together. */
+  loud = 1;
+  /** The middle of the patch of waves that stands up, in metres. */
+  patch = { x: 0, y: 0 };
   private map!: StreetMap;
   private gl!: WebGL2RenderingContext;
   private programs = new Map<string, { p: WebGLProgram; at: Map<string, WebGLUniformLocation | null> }>();
@@ -90,7 +96,7 @@ export class CityLayer implements CustomLayerInterface {
     }
   }
 
-  setStreet(data: StreetData, homes: Building[], scene: Scene) {
+  setStreet(data: StreetData, mesh: { homes: Mesh; ground: Mesh; zzz: Mesh }, scene: Scene) {
     const { gl } = this;
     const [lng, lat] = (this.center = data.center);
     const at = MercatorCoordinate.fromLngLat({ lng, lat });
@@ -100,7 +106,6 @@ export class CityLayer implements CustomLayerInterface {
     // Match the map's own projection so pins and buildings never drift apart.
     const sy = (MercatorCoordinate.fromLngLat({ lng, lat: lat - 0.001 }).y - at.y) / (0.001 * 110_574);
     this.model = new Float64Array([sx, 0, 0, 0, 0, -sy, 0, 0, 0, 0, s, 0, at.x, at.y, 0, 1]);
-    const mesh = buildCity(data, homes);
     this.set('homes', mesh.homes, HOME_STRIDE, [3, 3, 3]);
     this.set('ground', mesh.ground, GROUND_STRIDE, [3, 4]);
     this.set('zzz', mesh.zzz, ZZZ_STRIDE, [3, 2]);
@@ -123,6 +128,29 @@ export class CityLayer implements CustomLayerInterface {
       v[i * 4 + 1] = level[i]!;
     }
     this.blend = 0;
+    this.dirty = true;
+  }
+
+  /** Everyone back to sleep. Each home wakes only when a new wave gets to it. */
+  hush() {
+    const v = this.values;
+    for (let i = 0; i < MAX_HOMES; i++) {
+      v[i * 4] = v[i * 4 + 1]!;
+      v[i * 4 + 2] = v[i * 4 + 3] = 1e6;
+    }
+    this.dirty = true;
+  }
+
+  /** Has any wave reached this home yet? */
+  reached(i: number) {
+    const t = this.waves.time;
+    return this.values[i * 4 + 3]! <= t || this.values[i * 4 + 2]! <= t;
+  }
+
+  /** Better arrival times for a kick already on its way. Homes it has reached keep theirs. */
+  correct(began: number, delay: Float32Array) {
+    const v = this.values, t = this.waves.time, n = Math.min(delay.length, MAX_HOMES);
+    for (let i = 0; i < n; i++) if (v[i * 4 + 3]! > t) v[i * 4 + 3] = Math.max(t, began + delay[i]!);
     this.dirty = true;
   }
 
@@ -185,6 +213,7 @@ export class CityLayer implements CustomLayerInterface {
 
     this.use('waves', S.FLAT_VS, S.WAVES_FS);
     gl.uniform1f(this.at('waves', 'uHalf'), S.HALF);
+    gl.uniform1f(this.at('waves', 'uGlow'), 1 - this.relief * 0.45);
     this.sample('waves', 'uPicture', 0, this.waves.picture);
     gl.bindVertexArray(this.empty);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -203,6 +232,22 @@ export class CityLayer implements CustomLayerInterface {
     gl.uniform1f(this.at('homes', 'uRise'), this.rise);
     this.draw(homes);
 
+    if (this.relief > 0.02) {
+      gl.enable(gl.BLEND);
+      gl.depthMask(false);
+      this.use('swell', S.SWELL_VS, S.SWELL_FS);
+      this.sample('swell', 'uPicture', 0, this.waves.picture);
+      this.sample('swell', 'uState', 1, this.waves.water);
+      gl.uniform1f(this.at('swell', 'uRelief'), this.relief);
+      gl.uniform1f(this.at('swell', 'uLoud'), this.loud);
+      gl.uniform2f(this.at('swell', 'uMiddle'), this.patch.x, this.patch.y);
+      gl.uniform2f(this.at('swell', 'uSource'), this.waves.at.x, this.waves.at.y);
+      const grid = this.detail ? 300 : 170;
+      gl.uniform1i(this.at('swell', 'uGrid'), grid);
+      gl.bindVertexArray(this.empty);
+      gl.drawArrays(gl.TRIANGLES, 0, grid * grid * 6);
+      gl.depthMask(true);
+    }
     if (zzz) {
       gl.enable(gl.BLEND);
       gl.depthMask(false);
@@ -231,6 +276,30 @@ export class CityLayer implements CustomLayerInterface {
 
   /** Metres east and north of the street's centre. */
   place = ([lng, lat]: LngLat) => ({ x: (lng - this.center[0]) * 111_320 * Math.cos((this.center[1] * Math.PI) / 180), y: (lat - this.center[1]) * 110_574 });
+
+  lngLat = ({ x, y }: { x: number; y: number }): LngLat => [this.center[0] + x / (111_320 * Math.cos((this.center[1] * Math.PI) / 180)), this.center[1] + y / 110_574];
+
+  /** Where the camera hangs right now, and the ground it looks at. */
+  pose() {
+    const inverse = invert(this.view);
+    if (!inverse) return null;
+    // Every line of sight meets in the eye, which is where the matrix sends depth alone.
+    const w = inverse[11]!;
+    const eye = { x: inverse[8]! / w, y: inverse[9]! / w, z: inverse[10]! / w };
+    const p = [0, 1, 2, 3].map((r) => inverse[8 + r]! * 0.5 + inverse[12 + r]!).map((v, _, a) => v / a[3]!);
+    const dx = p[0]! - eye.x, dy = p[1]! - eye.y, dz = p[2]! - eye.z;
+    const k = dz < -1e-6 ? Math.min(-eye.z / dz, 600 / Math.hypot(dx, dy, dz)) : 80 / Math.hypot(dx, dy, dz);
+    return { eye, target: { x: eye.x + dx * k, y: eye.y + dy * k, z: eye.z + dz * k } };
+  }
+
+  /** The same for a camera described the map's way. */
+  poseOf({ center, zoom, pitch, bearing }: { center: LngLat; zoom: number; pitch: number; bearing: number }) {
+    const c = this.place(center), p = (pitch * Math.PI) / 180, b = (bearing * Math.PI) / 180;
+    const metresPerPixel = (40_075_016.7 * Math.cos((center[1] * Math.PI) / 180)) / (512 * 2 ** zoom);
+    const far = (0.5 / Math.tan((this.map.getVerticalFieldOfView() * Math.PI) / 360)) * this.screen[1] * metresPerPixel;
+    const back = Math.sin(p) * far;
+    return { eye: { x: c.x - Math.sin(b) * back, y: c.y - Math.cos(b) * back, z: Math.cos(p) * far }, target: { ...c, z: 0 } };
+  }
 
   /** Which home is under this screen point, walking down the line of sight. */
   homeAt(x: number, y: number, scene: Scene): number | null {

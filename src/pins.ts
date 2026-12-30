@@ -49,7 +49,7 @@ export class Pin {
   }
 
   /** Lets a finger or mouse carry the pin along the ground. */
-  drag(on: { start(): void; move(at: LngLat): void; end(at: LngLat): void }) {
+  drag(on: { start(): void; move(at: LngLat): void; end(at: LngLat): void; tap(): void }) {
     let grip: { dx: number; dy: number; x: number; y: number; moving: boolean } | null = null;
     // The map listens for these older events. A held pin must not pan it as well.
     for (const type of ['mousedown', 'touchstart'] as const) this.el.addEventListener(type, (e) => e.stopPropagation(), { passive: true });
@@ -69,11 +69,12 @@ export class Pin {
       this.at = [p.lng, p.lat];
       on.move(this.at);
     });
-    const done = () => {
-      const moved = grip?.moving;
+    const done = (e: PointerEvent) => {
+      const held = grip, moved = grip?.moving;
       grip = null;
       this.place();
       if (moved) on.end(this.at);
+      else if (held && e.type === 'pointerup') on.tap();
     };
     this.el.addEventListener('pointerup', done);
     this.el.addEventListener('pointercancel', done);

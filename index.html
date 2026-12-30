@@ -16,14 +16,14 @@
 <div id="map" role="application" aria-label="Street map. Move the loudspeaker with the arrow keys, or press a building to go inside."></div>
 
 <header class="sign">
-  <h1>Bass Through<br>My Street</h1>
+  <h1>Bass Through <br>My Street</h1>
   <form id="search" role="search" autocomplete="off">
     <label class="sr" for="q">Find your street</label>
-    <input id="q" name="q" type="search" placeholder="Find your street" enterkeyhint="search" maxlength="120">
+    <input id="q" name="q" type="search" placeholder="Find your street" enterkeyhint="search" maxlength="120" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list" autocapitalize="words" spellcheck="false">
     <button type="submit" aria-label="Search" title="Search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.500 15.500 5 5"/></svg></button>
     <button type="button" id="locate" aria-label="Use my location" title="My location"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
   </form>
-  <div id="results" hidden></div>
+  <div id="results" role="listbox" aria-label="Places" hidden></div>
 </header>
 
 <nav class="tools" aria-label="More">
@@ -35,6 +35,7 @@
   <div id="room" class="scene"></div>
   <button type="button" id="window" class="window" aria-pressed="true" aria-label="Window open. Press to shut it."><span class="tap">Tap</span></button>
   <div class="say">
+    <button type="button" id="climb" class="climb"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.500-6.500 10-6.500S22 12 22 12s-3.500 6.500-10 6.500S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>From their roof</button>
     <button type="button" id="home-close" class="round close" aria-label="Leave this home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
     <div class="verdict" aria-live="polite"><h2 id="home-word"></h2><p id="home-where"></p></div>
   </div>
@@ -47,7 +48,7 @@
 
 <section class="dock" aria-label="Sound">
   <div class="tally">
-    <p id="count" class="count" aria-live="polite"><strong id="awake">0</strong><span>awake</span></p>
+    <p id="count" class="count zero" aria-live="polite"><strong id="awake">0</strong><span id="awake-word">awake</span></p>
     <div id="mix" class="mix" role="img" aria-label="How everyone is sleeping"></div>
   </div>
   <div class="deck">
@@ -58,15 +59,18 @@
     </div>
     <button type="button" id="play" class="play" aria-pressed="false" aria-label="Play the music"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="go" d="M8 5v14l11-7z"/><path class="halt" d="M7 6h3.500v12H7zM13.500 6H17v12h-3.500z"/></svg></button>
     <div class="songs">
-      <button type="button" id="song" aria-expanded="false" aria-controls="song-list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6.500" cy="18" r="2.500"/><circle cx="17.500" cy="16" r="2.500"/></svg><span id="song-name">Baraat</span></button>
+      <button type="button" id="song" title="Beats" aria-expanded="false" aria-controls="song-list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6.500" cy="18" r="2.500"/><circle cx="17.500" cy="16" r="2.500"/></svg><span id="song-name">Baraat</span></button>
       <div id="song-list" class="song-list" hidden>
         <button type="button" data-beat="baraat" aria-pressed="true">Baraat</button><button type="button" data-beat="club" aria-pressed="false">Club</button><button type="button" data-beat="garba" aria-pressed="false">Garba</button>
-        <label class="own" for="song-file"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 16v4h16v-4"/></svg>Your song</label>
       </div>
-      <input id="song-file" class="sr" type="file" accept=".mp3,.m4a,.aac,.wav,.ogg,.opus,.flac,.mp4,.webm,audio/mpeg,audio/mp3,audio/mp4,audio/*,video/mp4">
     </div>
+    <div class="own" id="own"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l6-1.200"/><circle cx="6.500" cy="18" r="2.500"/><path d="M18 9v8M14 13h8"/></svg><span id="own-name">Add MP3</span><input id="song-file" type="file" aria-label="Play your own song" title="Pick an MP3 or any song"></div>
   </div>
 </section>
+
+<div id="fader" class="fader" role="slider" tabindex="0" aria-label="Bass" aria-orientation="vertical" aria-valuemin="-40" aria-valuemax="0" aria-valuenow="0"></div>
+
+<button type="button" id="start" class="start"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg>Play it loud</button>
 
 <div id="pad" class="pad" role="group" aria-label="Drive the speaker. Drag here, or use the arrow keys.">
   <svg viewBox="0 0 120 120" aria-hidden="true"><path class="up" d="m48 24 12-12 12 12"/><path class="right" d="m96 48 12 12-12 12"/><path class="down" d="m48 96 12 12 12-12"/><path class="left" d="M24 48 12 60l12 12"/></svg>
@@ -75,11 +79,17 @@
 
 <button type="button" id="here" class="here" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v13M7 11l5 5 5-5M4 21h16"/></svg>Drop the speaker here</button>
 
+<div class="roof" role="group" aria-label="On their roof">
+  <p id="up-mood" class="mood"></p>
+  <button type="button" id="up-back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v13M6 13l6 6 6-6"/></svg>Back down</button>
+</div>
+
 <div id="drawing" class="strip" hidden>
   <span>Tap its corners</span>
   <button type="button" id="draw-done" disabled>Build it</button>
   <button type="button" id="draw-cancel" class="plain">Cancel</button>
 </div>
+<div id="dropzone" class="dropzone" hidden><p>Drop your song</p></div>
 <div id="toast" class="strip" role="status" hidden></div>
 
 <dialog id="truth" aria-labelledby="truth-title">
@@ -91,12 +101,13 @@
     <li>Speaker strength and how much a window blocks. Each lit rooftop face stands for a loud room, not a real person.</li>
     <li>While the speaker is moving you see a quick guess. The full waves run when it stops.</li>
     <li>Loud and quiet are drawn closer together in your headphones, so nothing hurts.</li>
+    <li>Seen from the street, waves stand up so you can see them pass. Real sound squeezes air, it does not pile up like water.</li>
     <li>Cars, lamps, water tanks and window lights are decoration.</li>
   </ul>
   <p><strong>Use it to compare spots, not as a decibel reading or legal evidence.</strong></p>
   <h3>The rule in India</h3>
   <p>Loudspeakers need written permission. Outdoors they are not allowed from 10 pm to 6 am, unless the state allows a festive night up to midnight. A state can declare at least 100 metres around hospitals, schools and courts a silence zone. <a href="https://www.casemine.com/act/in/5f5f12609fca195c05ccf1ae" target="_blank" rel="noopener">Noise Pollution Rules, 2000</a>. Check with your local police or pollution board.</p>
-  <p class="fine">Your song and location stay on this device. Street searches go to Photon or OpenStreetMap, and map tiles come from OpenFreeMap.</p>
+  <p class="fine">Your song and location stay on this device. Most searches never leave it either: 30,000 places are built in, from <a href="https://www.geonames.org" target="_blank" rel="noopener">GeoNames</a> (CC BY 4.0). Street names you type go to Photon or OpenStreetMap, and map tiles come from OpenFreeMap.</p>
   <button type="button" id="truth-close" class="big">Back to the street</button>
 </dialog>
 

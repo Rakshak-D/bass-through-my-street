@@ -13,7 +13,12 @@ export interface Reading {
   level: Float32Array;
   /** Seconds until the bass arrives, one per building. */
   arrival: Float32Array;
+  /** A quick guess, not a wave run. */
+  rough?: boolean;
 }
+
+/** What it takes to stand a street up again without working it out twice. */
+export interface Made { ids: Int32Array; heights: Float32Array; windows: Int32Array[] }
 
 export interface Suggestion {
   reading: Reading;
@@ -38,10 +43,10 @@ export class Street {
   private windows: Int32Array[];
   private static openAir = 0;
 
-  constructor(center: LngLat, buildings: Building[]) {
+  constructor(center: LngLat, buildings: Building[], made?: Made) {
     this.frame = makeFrame(center);
-    this.scene = rasterise(this.frame, buildings);
-    this.windows = facades(this.scene);
+    this.scene = made ? { ids: made.ids, heights: made.heights, buildings } : rasterise(this.frame, buildings);
+    this.windows = made?.windows ?? facades(this.scene);
     this.centres = buildings.map((b) => {
       const ring = b.rings[0]!;
       const n = Math.max(1, ring.length - 1);
@@ -50,6 +55,10 @@ export class Street {
       return [x / n, y / n];
     });
     this.middles = this.centres.map((c) => toCell(this.frame, c));
+  }
+
+  get made(): Made {
+    return { ids: this.scene.ids, heights: this.scene.heights, windows: this.windows };
   }
 
   /** The closest place a speaker could really stand, or null outside the square. */
@@ -88,19 +97,19 @@ export class Street {
   }
 
   /** Open-air energy times distance: what a street with no buildings would give. */
-  private async calibrate(solver: WaveSolver) {
+  private async calibrate(solver: WaveSolver, stop?: () => boolean) {
     if (Street.openAir) return Street.openAir;
     solver.setWalls(new Int32Array(N * N));
     solver.reset({ x: N / 2, y: N / 2 });
-    await solver.advanceGently(Math.round(0.4 / DT));
+    await solver.advanceGently(Math.round(0.4 / DT), stop);
     const cells = Math.round(50 / CELL);
     Street.openAir = solver.read().energy[(N / 2) * N + N / 2 + cells]! * cells * CELL;
     return Street.openAir;
   }
 
-  async listen(solver: WaveSolver, speaker: Cell): Promise<Reading> {
-    const openAir = await this.calibrate(solver);
-    const { energy, arrival } = await this.run(solver, speaker);
+  async listen(solver: WaveSolver, speaker: Cell, stop?: () => boolean): Promise<Reading> {
+    const openAir = await this.calibrate(solver, stop);
+    const { energy, arrival } = await this.run(solver, speaker, stop);
     const { ids, heights, buildings } = this.scene;
     const from = speaker.y * N + speaker.x;
     const level = new Float32Array(buildings.length);
@@ -148,7 +157,7 @@ export class Street {
       level[i] = relativeLevel(d, Math.min(roof, 2 + d * 0.03), Infinity);
       arrival[i] = d / SOUND_SPEED;
     });
-    return { speaker: { x: Math.round(at.x), y: Math.round(at.y) }, level, arrival };
+    return { speaker: { x: Math.round(at.x), y: Math.round(at.y) }, level, arrival, rough: true };
   }
 
   /** Can a speaker roll here? */
@@ -159,9 +168,21 @@ export class Street {
     return true;
   }
 
-  awake(reading: Reading, size: SpeakerSize) {
+  /** The longest open view of the speaker, in metres: how far you can back away down the road. */
+  view(from: Cell, most = 78): { x: number; y: number; far: number } {
+    let best = { x: from.x, y: from.y, far: 0 };
+    for (let a = 0; a < 72; a++) {
+      const dx = Math.cos((a / 36) * Math.PI), dy = Math.sin((a / 36) * Math.PI);
+      let far = 0;
+      while (far < most && this.clear(from.x + (dx * (far + 2)) / CELL, from.y + (dy * (far + 2)) / CELL, 3)) far += 2;
+      if (far > best.far) best = { x: from.x + (dx * far) / CELL, y: from.y + (dy * far) / CELL, far };
+    }
+    return best;
+  }
+
+  awake(reading: Reading, size: SpeakerSize, trim = 0) {
     let n = 0;
-    for (const l of reading.level) if (inRoom(l, size, 'open') >= SLEEP_LIMIT) n++;
+    for (const l of reading.level) if (inRoom(l, size, 'open') + trim >= SLEEP_LIMIT) n++;
     return n;
   }
 
@@ -171,10 +192,10 @@ export class Street {
    * ways. The best few are then run forwards, so the answer never just dumps
    * the noise on somebody else.
    */
-  async kinderSpot(solver: WaveSolver, now: Reading, protect: number, size: SpeakerSize, onTry: (spot: Cell) => void = () => {}, reach = 45): Promise<Suggestion | null> {
+  async kinderSpot(solver: WaveSolver, now: Reading, protect: number, size: SpeakerSize, onTry: (spot: Cell) => void = () => {}, reach = 45, stop?: () => boolean, trim = 0): Promise<Suggestion | null> {
     const cells = this.windows[protect]!;
     if (!cells.length) return null;
-    const openAir = await this.calibrate(solver);
+    const openAir = await this.calibrate(solver, stop);
     let near = cells[0]!;
     let nearD = Infinity;
     for (const c of cells) {
@@ -182,7 +203,7 @@ export class Street {
       if (d < nearD) { nearD = d; near = c; }
     }
     const window = { x: near % N, y: Math.floor(near / N) };
-    const { energy } = await this.run(solver, window);
+    const { energy } = await this.run(solver, window, stop);
     const { ids, heights, buildings } = this.scene;
     const ear = earHeight(buildings[protect]!.height);
     const spots: { cell: Cell; level: number }[] = [];
@@ -203,7 +224,7 @@ export class Street {
       if (shortlist.every((c) => metres(c, s.cell) > 8)) shortlist.push(s.cell);
       if (shortlist.length === 12) break;
     }
-    const awakeBefore = this.awake(now, size);
+    const awakeBefore = this.awake(now, size, trim);
     const options: Suggestion[] = [];
     const began = performance.now();
     for (const [tried, cell] of shortlist.entries()) {
@@ -211,10 +232,10 @@ export class Street {
       const spent = performance.now() - began;
       if (tried >= 3 && (spent > 12_000 || (spent > 4000 && choose(options)))) break;
       onTry(cell);
-      const reading = await this.listen(solver, cell);
+      const reading = await this.listen(solver, cell, stop);
       const quieter = now.level[protect]! - reading.level[protect]!;
       if (quieter >= 2)
-        options.push({ reading, quieter, moved: metres(cell, now.speaker), awakeBefore, awakeAfter: this.awake(reading, size) });
+        options.push({ reading, quieter, moved: metres(cell, now.speaker), awakeBefore, awakeAfter: this.awake(reading, size, trim) });
     }
     return choose(options);
   }
@@ -226,10 +247,10 @@ export class Street {
     return true;
   }
 
-  private async run(solver: WaveSolver, source: Cell) {
+  private async run(solver: WaveSolver, source: Cell, stop?: () => boolean) {
     solver.setWalls(this.scene.ids);
     solver.reset(source);
-    await solver.advanceGently(Math.round(LISTEN_S / DT));
+    await solver.advanceGently(Math.round(LISTEN_S / DT), stop);
     return solver.read();
   }
 }

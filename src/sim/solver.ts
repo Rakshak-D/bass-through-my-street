@@ -62,6 +62,8 @@ void main(){
 }`;
 
 export class Unsupported extends Error {}
+/** Somebody moved the speaker, so this answer is no longer wanted. */
+export class Stopped extends Error {}
 
 /**
  * Solves the 2D wave equation on the graphics card, with buildings as walls.
@@ -86,9 +88,9 @@ export class WaveSolver {
 
   /** Pass the map's own context to draw without copying pixels between contexts. */
   constructor(shared?: WebGL2RenderingContext, private live = false) {
-    const own = document.createElement('canvas');
+    const own = typeof document === 'undefined' ? new OffscreenCanvas(1, 1) : document.createElement('canvas');
     own.width = own.height = 1;
-    const gl = shared ?? own.getContext('webgl2', { antialias: false, depth: false, powerPreference: 'high-performance' });
+    const gl = shared ?? (own as HTMLCanvasElement).getContext('webgl2', { antialias: false, depth: false, powerPreference: 'high-performance' });
     if (!gl) throw new Unsupported('This browser has no WebGL2.');
     const full = !!gl.getExtension('EXT_color_buffer_float');
     if (!full && !gl.getExtension('EXT_color_buffer_half_float'))
@@ -164,6 +166,10 @@ export class WaveSolver {
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
   }
 
+  /** Raw pressure right now, for drawing the waves in relief. */
+  get water() { return this.sides[this.turn]!.state; }
+  get at() { return this.source; }
+
   get time() {
     return this.steps * DT;
   }
@@ -172,12 +178,12 @@ export class WaveSolver {
     const { gl } = this;
     this.claim();
     gl.useProgram(this.step);
-    gl.uniform1f(this.at(this.step, 'uFadeTrace'), this.live ? 0.9975 : 1);
-    gl.uniform1f(this.at(this.step, 'uBegan'), this.began);
-    gl.uniform1i(this.at(this.step, 'uState'), 0);
-    gl.uniform1i(this.at(this.step, 'uTrace'), 1);
-    gl.uniform1i(this.at(this.step, 'uWall'), 2);
-    gl.uniform2f(this.at(this.step, 'uSource'), Math.round(this.source.x), Math.round(this.source.y));
+    gl.uniform1f(this.spot(this.step, 'uFadeTrace'), this.live ? 0.9975 : 1);
+    gl.uniform1f(this.spot(this.step, 'uBegan'), this.began);
+    gl.uniform1i(this.spot(this.step, 'uState'), 0);
+    gl.uniform1i(this.spot(this.step, 'uTrace'), 1);
+    gl.uniform1i(this.spot(this.step, 'uWall'), 2);
+    gl.uniform2f(this.spot(this.step, 'uSource'), Math.round(this.source.x), Math.round(this.source.y));
     this.bind(2, this.wall);
     for (let i = 0; i < count; i++) {
       const from = this.sides[this.turn]!;
@@ -186,15 +192,15 @@ export class WaveSolver {
       this.bind(0, from.state);
       this.bind(1, from.trace);
       const a = (Math.PI * KICK_HZ * (this.time - this.began - 1.4 / KICK_HZ)) ** 2;
-      gl.uniform1f(this.at(this.step, 'uKick'), a < 40 ? (1 - 2 * a) * Math.exp(-a) * 0.5 : 0);
-      gl.uniform1f(this.at(this.step, 'uTime'), this.time + DT);
+      gl.uniform1f(this.spot(this.step, 'uKick'), a < 40 ? (1 - 2 * a) * Math.exp(-a) * 0.5 : 0);
+      gl.uniform1f(this.spot(this.step, 'uTime'), this.time + DT);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       this.steps++;
     }
   }
 
   /** The same work in small bites, so slow phones stay responsive. */
-  async advanceGently(count: number) {
+  async advanceGently(count: number, stop: () => boolean = () => false) {
     const { gl } = this;
     let bite = 32;
     for (let left = count; left > 0; ) {
@@ -211,6 +217,9 @@ export class WaveSolver {
       const took = performance.now() - t;
       // The map's own frame is part of the wait, so tiny bites would only crawl.
       bite = took < 16 ? Math.min(192, bite * 2) : took > 45 ? Math.max(24, bite >> 1) : bite;
+      // Always step aside once, or word that this run is stale could never get in.
+      await new Promise((r) => setTimeout(r, 0));
+      if (stop()) throw new Stopped();
       if (gl.isContextLost()) throw new Unsupported('The graphics card stopped responding.');
     }
   }
@@ -224,13 +233,13 @@ export class WaveSolver {
     this.bind(0, side.state);
     this.bind(1, side.trace);
     this.bind(2, this.wall);
-    gl.uniform1i(this.at(this.show, 'uState'), 0);
-    gl.uniform1i(this.at(this.show, 'uTrace'), 1);
-    gl.uniform1i(this.at(this.show, 'uWall'), 2);
-    gl.uniform1f(this.at(this.show, 'uGain'), 1.9);
-    gl.uniform1f(this.at(this.show, 'uTime'), this.time);
-    gl.uniform2f(this.at(this.show, 'uSource'), this.source.x, this.source.y);
-    gl.uniform1f(this.at(this.show, 'uFade'), fade);
+    gl.uniform1i(this.spot(this.show, 'uState'), 0);
+    gl.uniform1i(this.spot(this.show, 'uTrace'), 1);
+    gl.uniform1i(this.spot(this.show, 'uWall'), 2);
+    gl.uniform1f(this.spot(this.show, 'uGain'), 1.9);
+    gl.uniform1f(this.spot(this.show, 'uTime'), this.time);
+    gl.uniform2f(this.spot(this.show, 'uSource'), this.source.x, this.source.y);
+    gl.uniform1f(this.spot(this.show, 'uFade'), fade);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
@@ -260,7 +269,7 @@ export class WaveSolver {
     this.gl.bindTexture(this.gl.TEXTURE_2D, tex);
   }
 
-  private at(program: WebGLProgram, name: string) {
+  private spot(program: WebGLProgram, name: string) {
     let known = this.uniforms.get(program);
     if (!known) this.uniforms.set(program, (known = new Map()));
     if (!known.has(name)) known.set(name, this.gl.getUniformLocation(program, name));

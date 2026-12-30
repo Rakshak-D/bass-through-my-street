@@ -1,4 +1,4 @@
-import { SIZE_M } from '../sim/geo';
+import { CELL, N, SIZE_M } from '../sim/geo';
 import { HEAT } from '../heat';
 
 const rgb = (hex: string) => `vec3(${[1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255).toFixed(4)).join()})`;
@@ -11,7 +11,7 @@ const HASH = 'float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.
 const HOME = `uniform sampler2D uHomes; uniform float uTime,uMix,uAdd,uStill;
 void home(float id,out float db,out float since){
   vec4 h=texelFetch(uHomes,ivec2(int(id)%256,int(id)/256),0);
-  db=mix(h.r,h.g,uMix)+uAdd; since=uTime-h.a; if(since<0.) since=uTime-h.b; if(since<0.) since=99.;
+  db=mix(h.r,h.g,uMix)+uAdd; since=uTime-h.a; if(since<0.) since=uTime-h.b; if(since<0.){ since=99.; if(uStill<.5) db=-99.; }
   if(uStill>.5) since=.7;
 }`;
 
@@ -114,8 +114,40 @@ precision highp float; in vec2 vAt; out vec4 o;
 void main(){ float a=1.-smoothstep(500.,980.,length(vAt)); vec3 c=${rgb('#231650')}; o=vec4(c*a,a); }`;
 
 export const WAVES_FS = `#version 300 es
-precision highp float; in vec2 vUv; in vec2 vAt; uniform sampler2D uPicture; out vec4 o;
-void main(){ vec4 p=texture(uPicture,vUv); o=vec4(p.rgb*1.05,p.a*.92); }`;
+precision highp float; in vec2 vUv; in vec2 vAt; uniform sampler2D uPicture; uniform float uGlow; out vec4 o;
+void main(){ vec4 p=texture(uPicture,vUv); o=vec4(p.rgb*1.05,p.a*.92)*uGlow; }`;
+
+/** The same waves standing up from the road, seen from somebody's roof. No mesh is stored: the grid is counted out. */
+export const SWELL_VS = `#version 300 es
+precision highp float; precision highp sampler2D;
+uniform mat4 uView; uniform sampler2D uPicture,uState; uniform float uRelief,uLoud; uniform vec2 uMiddle,uSource; uniform int uGrid;
+out vec4 vGlow; out float vHigh;
+float level(vec2 cell){
+  ivec2 q=clamp(ivec2(cell),ivec2(1),ivec2(${N - 2}));
+  float p=texelFetch(uState,q,0).r*.5+(texelFetch(uState,q+ivec2(1,0),0).r+texelFetch(uState,q-ivec2(1,0),0).r+texelFetch(uState,q+ivec2(0,1),0).r+texelFetch(uState,q-ivec2(0,1),0).r)*.125;
+  return p*1.9*sqrt(1.+length(cell-uSource)*${(CELL * 0.55).toFixed(3)});
+}
+void main(){
+  int k=gl_VertexID/6, c=gl_VertexID%6;
+  ivec2 corner=ivec2(c==1||c==2||c==4?1:0, c==2||c==4||c==5?1:0);
+  vec2 g=vec2(ivec2(k%uGrid,k/uGrid)+corner)/float(uGrid)*2.-1.;
+  vec2 at=uMiddle+g*120.;
+  vec2 cell=vec2(at.x,-at.y)/${CELL}+${N / 2}.;
+  float p=level(cell), rim=1.-smoothstep(.75,1.,max(abs(g.x),abs(g.y)));
+  vHigh=clamp(abs(p),0.,1.2)*rim;
+  vGlow=texture(uPicture,cell/${N}.)*rim*uRelief;
+  gl_Position=uView*vec4(at,.05+vHigh*3.6*uRelief*uLoud,1.);
+}`;
+export const SWELL_FS = `#version 300 es
+precision highp float; in vec4 vGlow; in float vHigh; out vec4 o;
+void main(){
+  // Deep pink in the trough, marigold on the way up, a pale lip only at the very top.
+  vec3 c=mix(vec3(.55,.06,.42),vec3(.98,.17,.48),smoothstep(.02,.30,vHigh));
+  c=mix(c,vec3(1.,.50,.20),smoothstep(.28,.62,vHigh));
+  c=mix(c,vec3(1.,.74,.26),smoothstep(.58,.95,vHigh));
+  c=mix(c,vec3(1.,.93,.74),smoothstep(1.0,1.2,vHigh));
+  float a=clamp(vGlow.a*(.10+.86*smoothstep(.03,.55,vHigh)),0.,.94); o=vec4(c*a,a);
+}`;
 
 export const SIGNS_VS = `#version 300 es
 precision highp float;

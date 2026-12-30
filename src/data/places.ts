@@ -9,7 +9,7 @@ export const DEMOS: Demo[] = [
   { id: 'shivamogga', name: 'Shivamogga', center: [75.5681, 13.9299] },
 ];
 
-export interface Found { title: string; detail: string; at: LngLat }
+export interface Found { title: string; detail: string; at: LngLat; kind?: 'city' | 'area' | 'road' | 'past' | 'more' }
 
 /** "12.97, 77.64" typed straight into the box. */
 export function parseCoordinates(text: string): LngLat | null {
@@ -20,18 +20,7 @@ export function parseCoordinates(text: string): LngLat | null {
   return Math.abs(lat) <= 85 && Math.abs(lng) <= 180 ? [lng, lat] : null;
 }
 
-export async function findStreet(text: string, near: LngLat, signal: AbortSignal): Promise<Found[]> {
-  const typed = parseCoordinates(text);
-  if (typed) return [{ title: 'Dropped pin', detail: `${typed[1]}, ${typed[0]}`, at: typed }];
-  try {
-    return await photon(text, near, signal);
-  } catch (e) {
-    if (signal.aborted) throw e;
-    return nominatim(text, signal);
-  }
-}
-
-async function photon(text: string, near: LngLat, signal: AbortSignal): Promise<Found[]> {
+export async function askPhoton(text: string, near: LngLat, signal: AbortSignal): Promise<Found[]> {
   const q = new URLSearchParams({ q: text, limit: '5', lang: 'en', lat: `${near[1]}`, lon: `${near[0]}` });
   const r = await fetch(`https://photon.komoot.io/api/?${q}`, { signal });
   if (!r.ok) throw new Error(`Search answered ${r.status}`);
@@ -40,13 +29,14 @@ async function photon(text: string, near: LngLat, signal: AbortSignal): Promise<
     title: p['name'] ?? p['street'] ?? p['city'] ?? 'Unnamed place',
     detail: [...new Set([p['district'], p['city'], p['state'], p['country']].filter(Boolean))].join(', '),
     at: geometry.coordinates,
+    kind: p['osm_key'] === 'highway' ? 'road' as const : 'area' as const,
   }));
 }
 
-async function nominatim(text: string, signal: AbortSignal): Promise<Found[]> {
+export async function askNominatim(text: string, signal: AbortSignal): Promise<Found[]> {
   const q = new URLSearchParams({ q: text, format: 'jsonv2', limit: '5' });
   const r = await fetch(`https://nominatim.openstreetmap.org/search?${q}`, { signal });
   if (!r.ok) throw new Error(`Search answered ${r.status}`);
   const j = (await r.json()) as { name: string; display_name: string; lon: string; lat: string }[];
-  return j.map((p) => ({ title: p.name || p.display_name.split(',')[0]!, detail: p.display_name, at: [Number(p.lon), Number(p.lat)] }));
+  return j.map((p) => ({ title: p.name || p.display_name.split(',')[0]!, detail: p.display_name, at: [Number(p.lon), Number(p.lat)], kind: 'road' as const }));
 }

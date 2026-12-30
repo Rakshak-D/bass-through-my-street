@@ -4,7 +4,7 @@ import { SPEAKERS, inRoom, type SpeakerSize } from './sim/loudness';
 import type { Reading, Street } from './sim/street';
 
 interface Picture {
-  street: Street; before: Reading; after: Reading | null; home: number | null; size: SpeakerSize; place: string;
+  street: Street; before: Reading; after: Reading | null; home: number | null; size: SpeakerSize; trim: number; place: string;
 }
 
 const W = 1200;
@@ -29,10 +29,10 @@ export async function poster(p: Picture): Promise<Blob> {
   const side = p.after ? 542 : 1104;
   panes.forEach((reading, i) => {
     const x = 48 + i * (side + 20);
-    g.drawImage(plan(p.street, reading, p.home, p.size, side), x, 196);
+    g.drawImage(plan(p, reading, side), x, 196);
     g.fillStyle = '#1b1140';
     g.font = '64px Modak';
-    const n = p.street.awake(reading, p.size);
+    const n = p.street.awake(reading, p.size, p.trim);
     g.fillText(`${n}`, x, 196 + side + 74);
     const w = g.measureText(`${n}`).width;
     g.font = '600 30px "Anek Latin Variable"';
@@ -49,7 +49,7 @@ function fit(g: CanvasRenderingContext2D, text: string, width: number) {
   return text;
 }
 
-function plan(street: Street, reading: Reading, home: number | null, size: SpeakerSize, side: number) {
+function plan({ street, home, size, trim }: Picture, reading: Reading, side: number) {
   const c = document.createElement('canvas');
   c.width = c.height = side;
   const g = c.getContext('2d')!;
@@ -70,7 +70,7 @@ function plan(street: Street, reading: Reading, home: number | null, size: Speak
   street.scene.buildings.forEach((_, i) => {
     g.beginPath();
     for (const ring of street.outline(i)) ring.forEach((q, j) => (j ? g.lineTo(q.x, q.y) : g.moveTo(q.x, q.y)));
-    g.fillStyle = heat(inRoom(reading.level[i]!, size, 'open'));
+    g.fillStyle = heat(inRoom(reading.level[i]!, size, 'open') + trim);
     g.fill('evenodd');
     if (i === home) { g.strokeStyle = '#fff'; g.lineWidth = 3; g.stroke(); }
   });

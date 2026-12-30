@@ -15,9 +15,12 @@ export class Sound {
   private master!: GainNode;
   private meter!: AnalyserNode;
   private samples = new Float32Array(1024);
-  private source: AudioBufferSourceNode | null = null;
+  private source: AudioNode | null = null;
+  private low!: BiquadFilterNode;
   private made = new Map<BeatName, AudioBuffer>();
-  private own: AudioBuffer | null = null;
+  /** Your own song: streamed when the browser can, unpacked in memory when it cannot. */
+  private own: { stream: HTMLAudioElement; node: MediaElementAudioSourceNode } | { buffer: AudioBuffer } | null = null;
+  private peak = 0.1;
   private beat: BeatName = 'baraat';
   private where: { ear: Ear; db: number } = { ear: 'street', db: 0 };
   private pulse = 0;
@@ -36,6 +39,9 @@ export class Sound {
       // Small speakers cannot move 60 Hz, so a bent copy adds overtones the ear reads as bass.
       const bend = new WaveShaperNode(ctx, { curve: Float32Array.from({ length: 1025 }, (_, i) => Math.tanh((i / 512 - 1) * 3.2)) });
       const bendBand = new BiquadFilterNode(ctx, { type: 'bandpass', frequency: 150, Q: 0.7 });
+      // The meter listens before the wall, so pictures move with the speaker, not the room.
+      this.low = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 130 });
+      this.low.connect(this.meter);
       this.wall.connect(this.wall2).connect(this.level).connect(this.master);
       this.wall2.connect(bend).connect(bendBand).connect(this.rumble).connect(this.level);
       this.master.connect(limiter).connect(ctx.destination);
@@ -48,23 +54,33 @@ export class Sound {
     const ctx = await this.ready();
     if (!this.own && !this.made.has(this.beat)) this.made.set(this.beat, await makeBeat(ctx.sampleRate, this.beat));
     this.cut();
-    this.source = new AudioBufferSourceNode(ctx, { buffer: this.own ?? this.made.get(this.beat)!, loop: true });
-    // The meter listens before the wall, so pictures move with the speaker, not the room.
-    const low = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 130 });
-    this.source.connect(low).connect(this.meter);
+    this.peak = 0.1;
+    if (this.own && 'stream' in this.own) {
+      this.source = this.own.node;
+      await this.own.stream.play();
+    } else {
+      const loop = new AudioBufferSourceNode(ctx, { buffer: this.own?.buffer ?? this.made.get(this.beat)!, loop: true });
+      loop.start();
+      this.source = loop;
+    }
+    this.source.connect(this.low);
     this.source.connect(this.wall);
-    this.source.start();
     this.playing = true;
     this.listenFrom(this.where.ear, this.where.db);
   }
 
-  /** Slides to a new listening place without restarting the song. */
+  /** Lets the sound out if the browser was holding it back. */
+  nudge() {
+    if (this.ctx && this.ctx.state !== 'running') void this.ctx.resume();
+  }
+
+  /** Slides to a new listening place without restarting the song. On the street, `inRoomDb` is how far the fader is down. */
   listenFrom(ear: Ear, inRoomDb: number) {
     this.where = { ear, db: inRoomDb };
     if (!this.ctx || !this.playing) return;
     const t = this.ctx.currentTime;
     const cut = ear === 'street' ? 18_000 : ear === 'open' ? 420 : 150;
-    const gain = ear === 'street' ? 0.8 : 10 ** (homeGainDb(inRoomDb) / 20);
+    const gain = ear === 'street' ? 0.8 * 10 ** ((inRoomDb * 0.55) / 20) : 10 ** (homeGainDb(inRoomDb) / 20);
     this.wall.frequency.setTargetAtTime(cut, t, 0.06);
     this.wall2.frequency.setTargetAtTime(Math.min(18_000, cut * 1.6), t, 0.06);
     this.level.gain.setTargetAtTime(gain, t, 0.06);
@@ -77,14 +93,22 @@ export class Sound {
     this.meter.getFloatTimeDomainData(this.samples);
     let sum = 0;
     for (const v of this.samples) sum += v * v;
-    const now = Math.min(1, Math.sqrt(sum / this.samples.length) * 2.6);
+    // Measured against the song's own loudest bass, so quiet recordings hit just as hard.
+    const rms = Math.sqrt(sum / this.samples.length);
+    this.peak = Math.max(0.06, rms, this.peak * (1 - dt * 0.04));
+    const now = rms / this.peak;
     return (this.pulse = Math.max(now, this.pulse - dt * 4));
   }
 
   private cut() {
     const old = this.source;
     this.source = null;
-    if (old) setTimeout(() => { old.stop(); old.disconnect(); }, 120);
+    if (!old) return;
+    if (old instanceof AudioBufferSourceNode) setTimeout(() => { old.stop(); old.disconnect(); }, 120);
+    else {
+      (old as MediaElementAudioSourceNode).mediaElement.pause();
+      old.disconnect();
+    }
   }
 
   stop() {
@@ -95,17 +119,43 @@ export class Sound {
 
   choose(beat: BeatName) {
     this.beat = beat;
-    this.own = null;
+    this.forget();
   }
 
+  /** Any file at all may be tried. Being played is the only test that counts. */
   async useSong(file: File) {
-    if (file.size > 60_000_000) throw new Error('That file is over 60 MB. Try a shorter song.');
     const ctx = await this.ready();
-    try {
-      this.own = await ctx.decodeAudioData(await file.arrayBuffer());
-    } catch {
-      throw new Error('This browser cannot play that file. Try an MP3.');
+    const stream = new Audio();
+    stream.loop = true;
+    stream.preload = 'auto';
+    const url = URL.createObjectURL(file);
+    const plays = await new Promise<boolean>((ok) => {
+      const late = setTimeout(() => ok(false), 6000);
+      stream.onloadedmetadata = () => { clearTimeout(late); ok(stream.duration > 0); };
+      stream.onerror = () => { clearTimeout(late); ok(false); };
+      stream.src = url;
+      stream.load();
+    });
+    if (plays) {
+      this.forget();
+      this.own = { stream, node: ctx.createMediaElementSource(stream) };
+      return;
     }
+    URL.revokeObjectURL(url);
+    if (file.size > 60_000_000) throw new Error('That file is too big to open here. Try an MP3.');
+    try {
+      const buffer = await ctx.decodeAudioData(await file.arrayBuffer());
+      this.forget();
+      this.own = { buffer };
+    } catch {
+      throw new Error('No sound found in that file. Try an MP3.');
+    }
+  }
+
+  private forget() {
+    this.cut();
+    if (this.own && 'stream' in this.own) URL.revokeObjectURL(this.own.stream.src);
+    this.own = null;
   }
 }
 

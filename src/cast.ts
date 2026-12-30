@@ -23,6 +23,8 @@ export class Cast {
   nudge: LngLat | null = null;
   bed: { at: LngLat; mood: Art } | null = null;
   quiet: { at: LngLat; kind: PlaceKind }[] = [];
+  /** Signs over hospitals and schools. The opening goes without. */
+  signs = true;
   private grown = 1;
   private began = { kick: -9, drop: -9, ghost: -9, bed: -9 };
   private last = 0;
@@ -37,7 +39,7 @@ export class Cast {
     const dt = Math.min(0.05, now - this.last);
     this.last = now;
     const since = (k: keyof typeof this.began) => (this.still ? 9 : now - this.began[k]);
-    const out: Sprite[] = this.quiet.map((q) => ({ art: q.kind, ...place(q.at), z: 3 }));
+    const out: Sprite[] = (this.signs ? this.quiet : []).map((q) => ({ art: q.kind, ...place(q.at), z: 3 }));
 
     if (this.ghost) out.push({ art: 'box', ...place(this.ghost), ay: -1, alpha: 0.62, dy: 24 * (1 - ease(clamp(since('ghost') / 0.22))), scale: 0.85 });
     if (this.nudge) {

@@ -1,0 +1,83 @@
+import { face } from './faces';
+
+/** How far down the bass can go, in dB. */
+export const LOWEST = -40;
+const H = 200, W = 44;
+
+/**
+ * The bass fader off a DJ desk. Its track is a picture of the crowd: the wider
+ * it is at some height, the more people that much bass keeps awake. The
+ * sleeper on the track sits at the loudest setting that lets them sleep.
+ */
+export class Fader {
+  value = 0;
+  private limit: number | null = null;
+  private track: SVGPathElement;
+  private knob: HTMLElement;
+  private sleeper: HTMLElement;
+
+  constructor(private el: HTMLElement, private turned: (db: number) => void) {
+    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="crowd" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffb31f"/><stop offset=".3" stop-color="#ff5a4d"/><stop offset=".6" stop-color="#d92864"/><stop offset="1" stop-color="#6a3fa3"/></linearGradient></defs><path class="slot" d="M${W / 2} 0V${H}"/><path class="crowd" fill="url(#crowd)"/></svg><span class="nap">${face('calm')}</span><span class="cap"></span>`;
+    this.track = el.querySelector('.crowd')!;
+    this.knob = el.querySelector('.cap')!;
+    this.sleeper = el.querySelector('.nap')!;
+    const at = (e: PointerEvent) => {
+      const r = el.getBoundingClientRect();
+      this.set(((e.clientY - r.top) / r.height) * LOWEST, true);
+    };
+    el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add('held'); at(e); });
+    el.addEventListener('pointermove', (e) => { if (el.hasPointerCapture(e.pointerId)) at(e); });
+    for (const t of ['pointerup', 'pointercancel'] as const) el.addEventListener(t, () => el.classList.remove('held'));
+    el.addEventListener('keydown', (e) => {
+      const by = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 6, PageDown: -6, Home: 99, End: -99 }[e.key];
+      if (!by) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.set(this.value + by);
+    });
+    this.place();
+  }
+
+  set(db: number, magnet = false) {
+    let v = Math.max(LOWEST, Math.min(0, db));
+    // The fader clicks into place where the last sleeper drops off.
+    if (magnet && this.limit !== null && Math.abs(v - this.limit) < 1.6) v = this.limit;
+    if (v === this.value) return;
+    if (v === this.limit) navigator.vibrate?.(12);
+    this.value = v;
+    this.place();
+    this.turned(v);
+  }
+
+  /** `loud`: dB in every room at full bass. `limit`: what counts as asleep. */
+  crowd(loud: ArrayLike<number>, limit: number, one: number | null = null) {
+    const sorted = Float32Array.from(loud).sort();
+    const above = (db: number) => {
+      let lo = 0, hi = sorted.length;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (sorted[m]! + db >= limit) hi = m; else lo = m + 1; }
+      return sorted.length - lo;
+    };
+    const most = Math.max(12, above(0));
+    const side: string[] = [], back: string[] = [];
+    for (let s = 0; s <= 40; s++) {
+      const n = above((s / 40) * LOWEST), w = n ? 3 + Math.sqrt(n / most) * (W / 2 - 3) : 0, y = (s / 40) * H;
+      side.push(`${(W / 2 + w).toFixed(1)} ${y}`);
+      back.unshift(`${(W / 2 - w).toFixed(1)} ${y}`);
+    }
+    this.track.setAttribute('d', `M${side.join('L')}L${back.join('L')}Z`);
+    const top = one ?? sorted[sorted.length - 1] ?? -99;
+    // A hair under the limit, so the last of them really is asleep.
+    const sleeps = limit - top - 0.1;
+    this.limit = sleeps < 0 && sleeps > LOWEST ? sleeps : null;
+    this.sleeper.hidden = this.limit === null;
+    if (this.limit !== null) this.sleeper.style.top = `${(this.limit / LOWEST) * 100}%`;
+  }
+
+  get sleepAt() { return this.limit; }
+
+  private place() {
+    this.knob.style.top = `${(this.value / LOWEST) * 100}%`;
+    this.el.setAttribute('aria-valuenow', `${Math.round(this.value)}`);
+    this.el.setAttribute('aria-valuetext', this.value ? `${Math.round(-this.value)} decibels less bass` : 'Full bass');
+  }
+}
