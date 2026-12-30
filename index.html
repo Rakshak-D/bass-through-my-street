@@ -4,12 +4,22 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Bass Through My Street</title>
-<meta name="description" content="Drop a loudspeaker on your real street. Watch the bass find every bedroom, hear it from inside, and find a kinder spot.">
+<meta name="description" content="Same party. Same loudness on the dance floor. Bass aimed away from the bedrooms. Try it on your real street.">
 <meta name="theme-color" content="#1b1140">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Bass Through My Street">
+<meta property="og:url" content="https://bass-through-my-street-mocha.vercel.app/">
 <meta property="og:title" content="Bass Through My Street">
-<meta property="og:description" content="Drop a loudspeaker on your real street and see who it wakes.">
+<meta property="og:description" content="Same party. Same loudness on the dance floor. Bass aimed away from the bedrooms.">
 <meta property="og:image" content="https://bass-through-my-street-mocha.vercel.app/preview.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A real street at night. A heart-shaped bass field points at the dance floor while the buildings behind it go dark.">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Bass Through My Street">
+<meta name="twitter:description" content="Same party. Same loudness on the dance floor. Bass aimed away from the bedrooms.">
+<meta name="twitter:image" content="https://bass-through-my-street-mocha.vercel.app/preview.jpg">
+<meta name="twitter:image:alt" content="A real street at night. A heart-shaped bass field points at the dance floor while the buildings behind it go dark.">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 </head>
 <body class="opening">
@@ -120,22 +130,34 @@
   <p>The waves are really calculated. Your graphics card solves the wave equation on a flat (2D) map, around the real building outlines on OpenStreetMap, slowed down five times so you can see it.</p>
   <button type="button" id="check" class="big plain">Test the wave engine on this device</button>
   <p id="checked" role="status" hidden></p>
+  <h3>How aiming works</h3>
+  <p>Two subwoofers stand 1.4 m apart. The back one plays upside down (reversed polarity) and 4.1 milliseconds late. Behind them the two waves cancel. In front they add up. Sound crews call it a cardioid pair.</p>
+  <p>Before and after always use the same two boxes, and the app compares them with the dance floor equally loud. If the floor has to give something up, it says how much.</p>
   <h3>What is estimated</h3>
   <ul>
     <li>Bass climbing over rooftops (the screening formula in ISO 9613-2:1996) and many building heights.</li>
-    <li>Speaker strength and how much a window blocks. Each building counts as one home, and each lit face stands for a loud one, not a real person.</li>
-    <li>A home counts as awake at 60 dB of bass in the room. That limit is my choice: people differ.</li>
-    <li>Waves are drawn brighter far away than they really are, or you would not see them. The colours of the homes are not boosted.</li>
+    <li>Speaker strength, how much a window blocks, and how well two real boxes match. The back one is taken to be 1 dB weaker.</li>
+    <li>Each building counts once, however many people live in it. It counts as awake at 60 dB of bass in the room with the window open. That limit is my choice: people differ.</li>
+    <li>The dance floor number is an average over the circle, from the same calculation. It is not a reading.</li>
+    <li>Waves are drawn brighter far away than they really are, or you would not see them. Building colours and counts are not boosted.</li>
     <li>While the speaker is moving you see a quick guess. The full waves run when it stops.</li>
-    <li>The awake count assumes every window is open.</li>
-    <li>In your headphones, 10 dB less in a room is 10 dB less in your ears. Only the very top is held back, so nothing hurts. How dull it sounds and how much the street echoes are worked out from the detour the bass had to take.</li>
-    <li>Seen from the street, waves stand up so you can see them pass. Real sound squeezes air, it does not pile up like water.</li>
-    <li>Cars, lamps, water tanks and window lights are decoration.</li>
+    <li>In your headphones, 10 dB less in a room is 10 dB less in your ears. Only the very top is held back, so nothing hurts.</li>
+    <li>From the road, waves stand up so you can see them pass. Real sound squeezes air. It does not pile up like water.</li>
+    <li>Cars, lamps, water tanks, dancers and window lights are decoration.</li>
   </ul>
   <button type="button" id="draw-too" class="big plain">My building is missing. Add it</button>
   <h3>The rule in India</h3>
   <p>Loudspeakers need written permission. Outdoors they are not allowed from 10 pm to 6 am, unless the state allows a festive night up to midnight. A state can declare at least 100 metres around hospitals, schools and courts a silence zone. <a href="https://www.casemine.com/act/in/5f5f12609fca195c05ccf1ae" target="_blank" rel="noopener">Noise Pollution Rules, 2000</a>. Check with your local police or pollution board.</p>
-  <p class="fine">Your song and location stay on this device. Most searches never leave it either: 30,000 places are built in, from <a href="https://www.geonames.org" target="_blank" rel="noopener">GeoNames</a> (CC BY 4.0). Street names you type go to Photon or OpenStreetMap, map tiles come from OpenFreeMap, and the clock and temperature come from <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a> (CC BY 4.0).</p>
+  <h3>What leaves this device</h3>
+  <p>Your song and the microphone never do. There is no account and I run no server that collects anything. To draw a street, these free services must be asked, and like any website they see your internet address:</p>
+  <ul>
+    <li><strong>OpenFreeMap</strong> gets the map squares you look at, so it can tell the area, about 2 km wide.</li>
+    <li><strong><a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a></strong> gets the place to within about 11 km, for the clock and temperature.</li>
+    <li><strong>Photon</strong> gets street names you type if they are not in the 30,000 places built in, and the place to within about 11 km. For wedding halls near you it gets the place to within about 1 km.</li>
+    <li><strong>Nominatim</strong> (OpenStreetMap) gets the text only, and only if Photon cannot help.</li>
+  </ul>
+  <p>The exact spot is kept in this page’s own link, so anyone you send the link to can see it.</p>
+  <p class="fine">Built-in place names from <a href="https://www.geonames.org" target="_blank" rel="noopener">GeoNames</a>, clock and weather from Open-Meteo (both CC BY 4.0).</p>
   <button type="button" id="story-too" class="big plain">Watch the story</button>
   <button type="button" id="truth-close" class="big">Back to the street</button>
 </dialog>

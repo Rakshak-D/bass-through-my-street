@@ -109,6 +109,8 @@ export class WaveSolver {
   private slide: WebGLProgram | null = null;
   private walls: Uint8Array | null = null;
   private blank = false;
+  /** Has there been only one kick since the silence? Then nothing outruns its first wave. */
+  private lone = true;
   /** How far the picture is between the last two steps, 0 to 1. */
   phase = 1;
   private uniforms = new Map<WebGLProgram, Map<string, WebGLUniformLocation | null>>();
@@ -179,6 +181,7 @@ export class WaveSolver {
     const { gl } = this;
     this.aim(source, heading);
     this.began = this.time;
+    this.lone = true;
     this.claim();
     for (const side of this.sides) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, side.fbo);
@@ -209,6 +212,7 @@ export class WaveSolver {
   kick(source: Cell, heading: Heading = null) {
     this.aim(source, heading);
     this.began = this.time;
+    this.lone = false;
   }
 
   private aim(source: Cell, heading: Heading) {
@@ -250,7 +254,7 @@ export class WaveSolver {
     this.bind(2, this.wall);
     // Before the first wave gets somewhere there is nothing to work out. Only from silence, and only when nobody is watching.
     const { x, y } = this.source, front = Math.ceil(((this.time - this.began) / DT + count) * Math.sqrt(COURANT2) * 1.04) + 16;
-    const ahead = !this.live && front < N;
+    const ahead = !this.live && this.lone && front < N;
     if (ahead) { gl.enable(gl.SCISSOR_TEST); gl.scissor(Math.max(0, Math.round(x) - front), Math.max(0, Math.round(y) - front), front * 2 + 1, front * 2 + 1); }
     for (let i = 0; i < count; i++) {
       const from = this.sides[this.turn]!;

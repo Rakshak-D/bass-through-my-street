@@ -5,3 +5,5 @@ dist
 .playwright-mcp
 # private planning notes
 ideas
+playwright-report
+test-results

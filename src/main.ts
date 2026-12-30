@@ -949,7 +949,7 @@ $('up-back').addEventListener('click', () => void comeDown());
 
 // ---------- a kinder spot ----------
 
-let seeking: AbortController | null = null;
+let seeking: AbortController | null = null, hurried = false;
 /** Ends the search for a kinder spot, because it is finished or because the question has changed. */
 function callOff(why = 'changed') {
   if (!seeking) return;
@@ -969,6 +969,18 @@ const setupNow = (): Setup => { const s = state!; return { reading: s.reading!, 
  * street. Moving, aiming and turning down are weighed together, and the party's loudness is what counts most.
  */
 async function letThemSleep(): Promise<boolean> {
+  // Pressed while the camera is still lifting off the road: get it up there, then do as asked.
+  if (lookout.away) {
+    if (hurried) return false;
+    hurried = true;
+    $('save').classList.add('busy');
+    if (risen) { clearTimeout(risen); risen = 0; void comeDown(900); }
+    for (let i = 0; i < 60 && lookout.away; i++) await new Promise((r) => setTimeout(r, 100));
+    hurried = false;
+    if (!seeking) $('save').classList.remove('busy');
+  }
+  // A street that is still working out its waves answers in a moment.
+  for (let i = 0; i < 80 && state && !state.reading && !driving && !dragging; i++) await new Promise((r) => setTimeout(r, 100));
   const s = state;
   if (!s?.reading || driving || dragging || lookout.away) return false;
   // Pressing it again calls the search off.
@@ -1308,6 +1320,7 @@ async function power(next: boolean) {
 let nextDoor = 0;
 async function betterPlan() {
   const s = state;
+  nextDoor = 0;
   if (!s || s.home === null || !on || seeking || s.before) return;
   if (heard(s.home) < SLEEP_LIMIT) return say('You could sleep through this. They planned it well.', 7000);
   say('That is their party in your bedroom. Finding them a better plan…', 5000);

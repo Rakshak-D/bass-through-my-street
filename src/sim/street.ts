@@ -8,8 +8,8 @@ import { DT, Unsupported, wallMask, type WaveSolver } from './solver';
 /** Long enough for bass to cross the square and rattle around the lanes. */
 export const LISTEN_S = 1.5;
 
-/** A source against a wall gives the waves less energy than one in the open: 2.2 dB, measured. */
-const BY_THE_WALL = 1.66;
+/** A source against a wall gives the waves less energy than one in the open: 2.6 dB on average over six real homes (2.2 to 3.3). Only the shortlist uses it. */
+const BY_THE_WALL = 1.82;
 
 /** Where people dance: a circle, in cells. */
 export interface Floor { x: number; y: number; r: number }

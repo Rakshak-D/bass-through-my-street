@@ -1,0 +1,27 @@
+import { defineConfig } from '@playwright/test';
+
+/** Two pages under test: the finished build for the journey, and the source for the wave engine on its own. */
+/** Set SITE to run the journey against a page that is already up, such as the live one. */
+const site = process.env.SITE;
+const software = !!process.env.CI || !!process.env.SOFTWARE_GL;
+export default defineConfig({
+  testDir: 'e2e',
+  timeout: software ? 240_000 : 60_000,
+  expect: { timeout: software ? 120_000 : 30_000 },
+  workers: 1,
+  retries: 0,
+  forbidOnly: !!process.env.CI,
+  reporter: process.env.CI ? [['github'], ['html', { open: 'never' }]] : 'list',
+  use: {
+    trace: 'retain-on-failure',
+    launchOptions: { args: ['--autoplay-policy=no-user-gesture-required', ...(software ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] : process.platform === 'win32' ? ['--use-angle=d3d11'] : [])] },
+  },
+  projects: [
+    { name: 'waves', testMatch: 'waves.spec.ts', use: { baseURL: 'http://127.0.0.1:5199' } },
+    { name: 'journey', testMatch: 'journey.spec.ts', use: { baseURL: site ?? 'http://127.0.0.1:5297' } },
+  ],
+  webServer: [
+    { command: 'npx vite --port 5199 --strictPort --host 127.0.0.1', url: 'http://127.0.0.1:5199/tiles/index.json', reuseExistingServer: !process.env.CI },
+    ...(site ? [] : [{ command: 'npx vite preview --port 5297 --strictPort --host 127.0.0.1', url: 'http://127.0.0.1:5297' }]),
+  ],
+});
