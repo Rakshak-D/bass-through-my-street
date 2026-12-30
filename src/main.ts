@@ -228,7 +228,7 @@ function grounded() {
   if (!lookout.away) return;
   lookout.cancel();
   document.body.classList.remove('up', 'opening');
-  cast.signs = true;
+  cast.signs = started;
 }
 
 function build({ id, data, buildings, made, mesh }: Laid, place: string, size: SpeakerSize, added: Building[] = [], rolling = false) {
@@ -989,8 +989,17 @@ async function letThemSleep(): Promise<boolean> {
     hurried = false;
     if (!seeking) $('save').classList.remove('busy');
   }
-  // A street that is still working out its waves answers in a moment.
-  for (let i = 0; i < 80 && state && !state.reading && !driving && !dragging; i++) await new Promise((r) => setTimeout(r, 100));
+  // The street is still working out its waves. However slow the device, a press is never lost.
+  if (state && !state.reading) {
+    if (hurried) return false;
+    const street = state;
+    hurried = true;
+    $('save').classList.add('busy');
+    while (state === street && !street.reading && !driving && !dragging) await new Promise((r) => setTimeout(r, 100));
+    hurried = false;
+    if (!seeking) $('save').classList.remove('busy');
+    if (state !== street) return false;
+  }
   const s = state;
   if (!s?.reading || driving || dragging || lookout.away) return false;
   // Pressing it again calls the search off.
@@ -1298,6 +1307,7 @@ async function power(next: boolean) {
   if (!started) {
     started = true;
     document.body.classList.add('begun');
+    if (!document.body.classList.contains('opening')) cast.signs = true;
     startedAt = performance.now();
     // The first wave rolls past you, then the camera lifts to show how far it goes.
     const rise = document.body.classList.contains('opening') ? 2300 : 0;

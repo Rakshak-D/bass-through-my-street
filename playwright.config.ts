@@ -14,6 +14,8 @@ export default defineConfig({
   reporter: process.env.CI ? [['github'], ['html', { open: 'never' }]] : 'list',
   use: {
     trace: 'retain-on-failure',
+    // Without a graphics card every pixel is paint-by-hand, so paint fewer.
+    ...(software && { viewport: { width: 380, height: 560 } }),
     launchOptions: { args: ['--autoplay-policy=no-user-gesture-required', ...(software ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] : process.platform === 'win32' ? ['--use-angle=d3d11'] : [])] },
   },
   projects: [

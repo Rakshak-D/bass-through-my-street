@@ -6,6 +6,8 @@ const count = async (page: Page) => Number(await page.locator('#awake').textCont
 const ready = async (page: Page, path = '/') => { await page.goto(path); await expect(page.locator('#start')).toBeEnabled(); };
 
 test('drop the bass, save their sleep, compare, and share it', async ({ page }) => {
+  // Without a graphics card one plan takes minutes, not seconds.
+  test.slow();
   const faults: string[] = [];
   page.on('pageerror', (e) => faults.push(e.message));
   await alone(page);
@@ -15,7 +17,7 @@ test('drop the bass, save their sleep, compare, and share it', async ({ page }) 
   await expect.poll(() => count(page)).toBeGreaterThan(0);
   await page.locator('#save').click();
   const card = page.locator('#result');
-  await expect(card).toBeVisible();
+  await expect(card).toBeVisible({ timeout: test.info().timeout * 0.6 });
   await expect(card).toContainText('Dance floor unchanged');
   const [before, after] = (await card.innerText()).match(/\d+/g)!.map(Number);
   expect(after!).toBeLessThan(before! * 0.8);

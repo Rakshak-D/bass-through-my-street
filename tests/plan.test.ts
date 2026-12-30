@@ -24,7 +24,7 @@ describe('links', () => {
 describe('the plan in words', () => {
   it('names every step for a pair', () => {
     const list = steps(setup(300, 300, null), setup(326, 300, 157.5, 1.4, 0, 300, 314), 'dj');
-    expect(list).toEqual(['Move the speakers 18 m east.', 'Face both speakers south, one 1.4 m behind the other.', 'On the back one: flip the polarity and add 4.1 ms of delay.', 'Turn the volume up 1.4 dB.']);
+    expect(list).toEqual(['Move the speakers 18 m east.', 'Face both speakers south, one 1.4 m behind the other.', 'On the back one: flip the polarity (Ø button) and add 4.1 ms of delay.', 'Turn the volume up 1.4 dB.']);
   });
   it('only moves and turns down a single speaker', () => {
     const list = steps(setup(300, 300, null), setup(300, 290, null, 0, -4, 300, 314), 'party');

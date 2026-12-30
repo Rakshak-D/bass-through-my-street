@@ -24,7 +24,7 @@ export function steps(before: Setup, after: Setup, size: SpeakerSize): string[] 
   if (metres(before.floor, after.floor) >= 2) out.push('Move the dance floor with them.');
   if (heading !== null && heading !== before.reading.heading) {
     out.push(`Face both speakers ${compass(heading)}, one ${SPACING_M} m behind the other.`);
-    out.push(`On the back one: flip the polarity and add ${(DELAY_S * 1000).toFixed(1)} ms of delay.`);
+    out.push(`On the back one: flip the polarity (Ø button) and add ${(DELAY_S * 1000).toFixed(1)} ms of delay.`);
   }
   const volume = after.bass + after.lift - before.bass - before.lift;
   if (Math.abs(volume) >= 0.5) out.push(`Turn the volume ${volume < 0 ? 'down' : 'up'} ${decibels(Math.abs(volume))} dB.`);

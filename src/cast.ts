@@ -38,7 +38,7 @@ export class Cast {
   /** The hall the speaker was sent to. */
   hall: LngLat | null = null;
   /** Signs over hospitals and schools. The opening goes without. */
-  signs = true;
+  signs = false;
   private grown = 1;
   private began = { cheer: -9, kick: -9, drop: -9, ghost: -9, bed: -9 };
   private last = 0;
