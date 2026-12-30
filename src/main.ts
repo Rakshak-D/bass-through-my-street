@@ -548,8 +548,8 @@ city.onTick = (dt) => {
     }
   }
   if (auditioning || (!moving && solveMs > 900 && turnBusy === turn)) {
-    // Leave the graphics chip to the search on slow phones.
-    doze(solveMs > 400 ? 40 : 0);
+    // Leave the graphics chip to the search. The slower it proves to be, the fewer pictures it is asked for.
+    doze(solveMs > 1500 ? Math.min(1500, solveMs / 4) : solveMs > 400 ? 40 : 0);
     return false;
   }
   if (!on && glow === 0 && !moving && !lookout.up && city.rise === 1 && !map.isMoving()) {
