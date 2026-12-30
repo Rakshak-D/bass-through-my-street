@@ -1,10 +1,12 @@
 import { CELL, N, type Cell } from './geo';
-import { SOUND_SPEED } from './level';
+import { BASS_HZ, SOUND_SPEED } from './level';
+import { pushes, type Heading, type Push } from './rig';
 
 /** Largest stable time step for this grid, with a little headroom. */
 export const DT = (CELL / (SOUND_SPEED * Math.SQRT2)) * 0.98;
 const COURANT2 = ((SOUND_SPEED * DT) / CELL) ** 2;
-const KICK_HZ = 50;
+/** The kick's own pitch. At 63 Hz two thirds of what arrives sits in the octave the rooftop formula is worked out for. At 50 Hz it was only half. */
+const KICK_HZ = BASS_HZ;
 /** Brick and plaster soak up a little bass on each bounce. */
 const WALL_ADMITTANCE = 0.05;
 
@@ -13,7 +15,7 @@ void main(){ vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2); gl_Position=vec4(p*2
 
 const STEP = `#version 300 es
 precision highp float; precision highp sampler2D;
-uniform sampler2D uState,uTrace,uWall; uniform vec2 uSource; uniform float uKick,uTime,uFadeTrace,uBegan;
+uniform sampler2D uState,uTrace,uWall; uniform vec2 uSource,uKick; uniform vec4 uPush; uniform float uTime,uFadeTrace,uBegan;
 layout(location=0) out vec4 oState; layout(location=1) out vec4 oTrace;
 const float K=${COURANT2.toFixed(8)}, B=${(Math.sqrt(COURANT2) * WALL_ADMITTANCE * 0.5).toFixed(8)};
 void main(){
@@ -28,7 +30,8 @@ void main(){
   vec2 e=min(vec2(q),vec2(${N - 1})-vec2(q)); float edge=max(0.,(48.-min(e.x,e.y))/48.);
   float sponge=1.-.10*edge*edge;
   float next=(2.*s.r-(1.-b)*s.g*sponge+K*lap)/(1.+b)*sponge;
-  vec2 d=vec2(q)-uSource; next+=uKick*exp(-dot(d,d)*.5);
+  vec2 d=vec2(q)-uSource, a=vec2(q)-uPush.xy, z=vec2(q)-uPush.zw;
+  next+=uKick.x*exp(-dot(a,a)*.5)+uKick.y*exp(-dot(z,z)*.5);
   oState=vec4(next,s.r,0,1);
   // A repeat kick lights a cell again only when it could really have got there, not on a stray echo.
   float need=length(d)*${(CELL / SOUND_SPEED).toFixed(8)}, spent=uTime-uBegan;
@@ -114,6 +117,7 @@ export class WaveSolver {
   private readFbo: WebGLFramebuffer;
   private turn = 0;
   private source: Cell = { x: N / 2, y: N / 2 };
+  private team: Push[] = pushes(this.source, null, CELL);
   steps = 0;
 
   /** Pass the map's own context to draw without copying pixels between contexts. */
@@ -171,9 +175,9 @@ export class WaveSolver {
   }
 
   /** Silence everything and get ready for one kick from here. */
-  reset(source: Cell) {
+  reset(source: Cell, heading: Heading = null) {
     const { gl } = this;
-    this.source = source;
+    this.aim(source, heading);
     this.began = this.time;
     this.claim();
     for (const side of this.sides) {
@@ -198,12 +202,18 @@ export class WaveSolver {
     gl.uniform2i(this.spot(this.slide, 'uBy'), by.x, by.y);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     this.source = { x: this.source.x - by.x, y: this.source.y - by.y };
+    this.team = this.team.map((p) => ({ ...p, x: p.x - by.x, y: p.y - by.y }));
   }
 
   /** Another kick, without silencing the waves already on their way. */
-  kick(source: Cell) {
-    this.source = source;
+  kick(source: Cell, heading: Heading = null) {
+    this.aim(source, heading);
     this.began = this.time;
+  }
+
+  private aim(source: Cell, heading: Heading) {
+    this.source = { x: Math.round(source.x), y: Math.round(source.y) };
+    this.team = pushes(this.source, heading, CELL);
   }
 
   private plainPixels() {
@@ -233,6 +243,10 @@ export class WaveSolver {
     gl.uniform1i(this.spot(this.step, 'uTrace'), 1);
     gl.uniform1i(this.spot(this.step, 'uWall'), 2);
     gl.uniform2f(this.spot(this.step, 'uSource'), Math.round(this.source.x), Math.round(this.source.y));
+    const [one, two = { ...one!, gain: 0 }] = this.team;
+    gl.uniform4f(this.spot(this.step, 'uPush'), one!.x, one!.y, two.x, two.y);
+    // The beat is worked out for the exact moment, so a delay need not be a whole number of steps.
+    const beat = ({ gain, delay }: Push) => { const a = (Math.PI * KICK_HZ * (this.time - this.began - delay - 1.4 / KICK_HZ)) ** 2; return a < 40 ? gain * (1 - 2 * a) * Math.exp(-a) * 0.5 : 0; };
     this.bind(2, this.wall);
     // Before the first wave gets somewhere there is nothing to work out. Only from silence, and only when nobody is watching.
     const { x, y } = this.source, front = Math.ceil(((this.time - this.began) / DT + count) * Math.sqrt(COURANT2) * 1.04) + 16;
@@ -244,8 +258,7 @@ export class WaveSolver {
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.sides[this.turn]!.fbo);
       this.bind(0, from.state);
       this.bind(1, from.trace);
-      const a = (Math.PI * KICK_HZ * (this.time - this.began - 1.4 / KICK_HZ)) ** 2;
-      gl.uniform1f(this.spot(this.step, 'uKick'), a < 40 ? (1 - 2 * a) * Math.exp(-a) * 0.5 : 0);
+      gl.uniform2f(this.spot(this.step, 'uKick'), beat(one!), beat(two));
       gl.uniform1f(this.spot(this.step, 'uTime'), this.time + DT);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       this.steps++;

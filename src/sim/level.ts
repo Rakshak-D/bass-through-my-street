@@ -57,6 +57,9 @@ export function streetLoss(energy: number, metresAway: number, openAir: number):
   return Math.min(60, Math.max(-6, loss));
 }
 
-/** Level relative to one metre from the speaker. The two routes add up, as energy. */
-export const relativeLevel = (metresAway: number, street: number, roof: number) =>
-  -20 * Math.log10(Math.max(metresAway, 1)) - Math.min(street, roof);
+/** Level relative to one metre from the speaker, along one route. */
+export const relativeLevel = (metresAway: number, loss: number) => -20 * Math.log10(Math.max(metresAway, 1)) - loss;
+
+/** Two separate routes add up as energy (ISO 9613-2, 7.4). In plain sight they are the same route, so it counts once. */
+export const bothRoutes = (street: number, roof: number, inSight: boolean) =>
+  inSight ? Math.max(street, roof) : 10 * Math.log10(10 ** (street / 10) + 10 ** (roof / 10));

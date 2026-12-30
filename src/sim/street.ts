@@ -1,8 +1,9 @@
 import { CELL, N, inside, makeFrame, metres, toCell, toLngLat, type Cell, type Frame, type LngLat } from './geo';
-import { SPEAKER_HEIGHT, SOUND_SPEED, earHeight, relativeLevel, rooftopLoss, streetLoss } from './level';
+import { SPEAKER_HEIGHT, SOUND_SPEED, bothRoutes, earHeight, relativeLevel, rooftopLoss, streetLoss } from './level';
 import { SLEEP_LIMIT, inRoom, type SpeakerSize, type WindowState } from './loudness';
-import { facades, nearestOpen, rasterise, type Building, type Scene } from './raster';
-import { DT, wallMask, type WaveSolver } from './solver';
+import { facades, nearestOpen, rasterise, shapes, type Building, type Scene } from './raster';
+import { directivityDb, towards, turned, type Heading } from './rig';
+import { DT, Unsupported, wallMask, type WaveSolver } from './solver';
 
 /** Long enough for bass to cross the square and rattle around the lanes. */
 export const LISTEN_S = 1.5;
@@ -10,8 +11,19 @@ export const LISTEN_S = 1.5;
 /** A source against a wall gives the waves less energy than one in the open: 2.2 dB, measured. */
 const BY_THE_WALL = 1.66;
 
+/** Where people dance: a circle, in cells. */
+export interface Floor { x: number; y: number; r: number }
+/** Ten metres in front of the speaker, five metres each way: room for about fifty people. */
+export const FLOOR_AHEAD = 10 / CELL, FLOOR_R = 5 / CELL;
+/** The ground is remembered in squares this many cells wide. */
+const COARSE = 4, WIDE = N / COARSE;
+
 export interface Reading {
   speaker: Cell;
+  /** Which way a pair of subwoofers faces, or null for speakers that play in every direction. */
+  heading: Heading;
+  /** How loud the open ground is, as power against one metre from the speaker. */
+  ground?: Float32Array;
   /** dB relative to one metre from the speaker, one per building. */
   level: Float32Array;
   /** Seconds until the bass arrives, one per building. */
@@ -25,16 +37,33 @@ export interface Reading {
 /** What it takes to stand a street up again without working it out twice. */
 export interface Made { ids: Int32Array; heights: Float32Array; windows: Int32Array[]; mask: Uint8Array }
 
-export interface Suggestion {
+/** A better way to run the same party. */
+export interface Plan {
   reading: Reading;
-  /** dB of bass taken away from the protected building. */
-  quieter: number;
-  moved: number;
-  /** How far the bass must come down, in dB, before that home sleeps and nobody who was asleep is up. */
+  /** Where people dance afterwards: the same place, unless the whole party had to move. */
+  floor: Floor;
+  /** Extra drive the speakers need, in dB, so the dance floor is exactly as loud as before. */
+  lift: number;
+  /** What the dance floor gives up after that, in dB, so nobody new wakes and the chosen home sleeps. */
   down: number;
-  /** How much louder the loudest home in the street gets, in dB. */
-  louder: number;
+  /** How far the speakers move, in metres. */
+  moved: number;
+  /** Did the dancers have to move too? */
+  shifted: boolean;
+  awake: number;
 }
+/** What is being asked for: one home by its number, or -1 for the whole street. */
+export interface Ask { protect: number; size: SpeakerSize; trim: number; pane: WindowState; floor: Floor;
+  /** Extra drive the amplifier is already giving. */ drive?: number }
+
+/** No single bedroom may get more than this much louder, in dB. */
+export const LOUDER = 3;
+/** The quick estimate is a decibel or so off, so the shortlist leaves that much room. The wave runs then hold everyone to LOUDER. */
+const ROUGH_ROOM = 1;
+/** Asking an amplifier for more than this is not a plan. */
+const MOST_LIFT = 4;
+/** Long enough for the waves to reach every home that could wake, and eight times cheaper than a full run. */
+const SCREEN_S = 0.6;
 
 /**
  * How far to turn the bass down once the speaker stands at its new place, so that the chosen home
@@ -50,10 +79,23 @@ export function turnDown(before: ArrayLike<number>, after: ArrayLike<number>, si
   return Math.max(0, down);
 }
 
-/** The spot that costs the party the least bass, but never one that lands on a single neighbour instead. */
-export function choose<T extends Pick<Suggestion, 'quieter' | 'down' | 'louder'>>(options: T[]): T | null {
-  return options.filter((o) => o.louder <= 3).sort((a, b) => a.down - b.down || b.quieter - a.quieter)[0] ?? null;
+/** What a setup does to everybody once its dance floor is just as loud as before. */
+export function judge(before: Reading, was: number, after: Reading, is: number, ask: Ask) {
+  const lift = was - is, level = after.level.map((l) => l + lift);
+  const down = turnDown(before.level, level, ask.size, ask.trim, ask.protect, ask.pane);
+  let awake = 0, top = -Infinity, topWas = -Infinity;
+  level.forEach((l, i) => { if (inRoom(l, ask.size, 'open') + ask.trim - down >= SLEEP_LIMIT) awake++; top = Math.max(top, l); topWas = Math.max(topWas, before.level[i]!); });
+  return { lift, down, awake, louder: top - down - topWas, drive: lift + (ask.drive ?? 0) };
 }
+type Verdict = ReturnType<typeof judge>;
+/** Is it allowed at all? */
+const fair = (v: Verdict, spare = 0) => v.drive <= MOST_LIFT + spare && v.louder <= LOUDER + spare;
+/**
+ * Lower is better. For one home: how much bass the party gives up, then how many are awake.
+ * For the whole street: how many are awake, where each decibel taken from the party counts like 8% of them.
+ */
+export const price = (v: Pick<Verdict, 'down' | 'awake'>, were: number, protect: number, moved = 0) =>
+  protect >= 0 ? v.down + (v.awake / Math.max(1, were)) * 0.5 + moved * 0.01 : v.awake + v.down * 0.08 * were + moved * 0.01;
 
 export class Street {
   readonly frame: Frame;
@@ -94,7 +136,7 @@ export class Street {
   }
 
   outline(i: number) {
-    return this.scene.buildings[i]!.rings.map((r) => r.map((q) => toCell(this.frame, q)));
+    return shapes(this.scene.buildings[i]!).flat().map((r) => r.map((q) => toCell(this.frame, q)));
   }
 
   buildingAt(at: LngLat): number | null {
@@ -125,13 +167,15 @@ export class Street {
     solver.reset({ x: N / 2, y: N / 2 });
     await solver.advanceGently(Math.round(0.4 / DT), stop);
     const cells = Math.round(50 / CELL);
-    Street.openAir = solver.read().energy[(N / 2) * N + N / 2 + cells]! * cells * CELL;
-    return Street.openAir;
+    const open = solver.read().energy[(N / 2) * N + N / 2 + cells]! * cells * CELL;
+    // A graphics card that gave up answers with nothing. Remembering that would spoil every later answer.
+    if (!(open > 0)) throw new Unsupported('The graphics card stopped responding.');
+    return (Street.openAir = open);
   }
 
-  async listen(solver: WaveSolver, speaker: Cell, stop?: () => boolean): Promise<Reading> {
+  async listen(solver: WaveSolver, speaker: Cell, stop?: () => boolean, heading: Heading = null, seconds = LISTEN_S): Promise<Reading> {
     const openAir = await this.calibrate(solver, stop);
-    const { energy, arrival } = await this.run(solver, speaker, stop);
+    const { energy, arrival } = await this.run(solver, speaker, stop, heading, seconds);
     const { ids, heights, buildings } = this.scene;
     const from = speaker.y * N + speaker.x;
     const level = new Float32Array(buildings.length);
@@ -159,16 +203,46 @@ export class Street {
         streetD = metres(speaker, { x: c % N, y: Math.floor(c / N) });
         street = streetLoss(energy[c]!, streetD, openAir);
       }
-      // Two separate routes add up (ISO 9613-2, 7.4). In plain sight they are the same route, so it counts once.
-      const along = relativeLevel(streetD, street, Infinity), over = relativeLevel(nearest, Infinity, roof);
-      level[i] = roof > 0 ? 10 * Math.log10(10 ** (along / 10) + 10 ** (over / 10)) : Math.max(along, over);
+      const along = relativeLevel(streetD, street), over = relativeLevel(nearest, roof) + (nearCell < 0 ? 0 : directivityDb(speaker, { x: nearCell % N, y: Math.floor(nearCell / N) }, heading));
+      level[i] = bothRoutes(along, over, roof === 0);
       first[i] = Number.isFinite(at) ? at : nearest / SOUND_SPEED;
     });
-    return { speaker, level, arrival: first };
+    return { speaker, heading, level, arrival: first, ground: this.pave(speaker, energy, openAir) };
+  }
+
+  /** Loudness of the open ground, small enough to keep, so a dance floor can be moved about without running the waves again. */
+  private pave(speaker: Cell, energy: Float32Array, openAir: number) {
+    const ground = new Float32Array(WIDE * WIDE), { ids } = this.scene;
+    for (let gy = 0; gy < WIDE; gy++) for (let gx = 0; gx < WIDE; gx++) {
+      let sum = 0, n = 0;
+      for (let y = gy * COARSE; y < (gy + 1) * COARSE; y++) for (let x = gx * COARSE; x < (gx + 1) * COARSE; x++)
+        if (!ids[y * N + x]) { sum += energy[y * N + x]! / (openAir * Math.max(1, metres(speaker, { x, y }))); n++; }
+      ground[gy * WIDE + gx] = n ? sum / n : -1;
+    }
+    return ground;
+  }
+
+  /** How loud it is where people dance, in dB against one metre from the speaker. */
+  floorLevel(r: Reading, floor: Floor): number {
+    let sum = 0, n = 0;
+    for (let gy = 0; gy < WIDE; gy++) for (let gx = 0; gx < WIDE; gx++) {
+      const x = (gx + 0.5) * COARSE, y = (gy + 0.5) * COARSE;
+      if (Math.hypot(x - floor.x, y - floor.y) > floor.r) continue;
+      // A quick guess has no wave run behind it: distance and direction only.
+      const p = r.ground ? r.ground[gy * WIDE + gx]! : this.scene.ids[Math.floor(y) * N + Math.floor(x)] ? -1 : 10 ** ((directivityDb(r.speaker, { x, y }, r.heading) - 20 * Math.log10(Math.max(1, metres(r.speaker, { x, y })))) / 10);
+      if (p >= 0) { sum += p; n++; }
+    }
+    return n ? 10 * Math.log10(Math.max(sum / n, 1e-12)) : -120;
+  }
+
+  /** Where people would dance in front of a speaker that stands here: down the longest open stretch of road. */
+  floorFor(speaker: Cell): Floor {
+    const v = this.view(speaker), d = Math.hypot(v.x - speaker.x, v.y - speaker.y) || 1;
+    return { x: speaker.x + ((v.x - speaker.x) / d) * FLOOR_AHEAD, y: speaker.y + ((v.y - speaker.y) / d) * FLOOR_AHEAD, r: FLOOR_R };
   }
 
   /** A fast guess for slow phones while the speaker is moving, fitted to 12 full wave runs. */
-  guess(at: Cell): Reading {
+  guess(at: Cell, heading: Heading = null): Reading {
     const { ids, heights, buildings } = this.scene;
     const from = Math.round(at.y) * N + Math.round(at.x);
     const level = new Float32Array(buildings.length);
@@ -178,10 +252,10 @@ export class Street {
       const d = Math.max(2, metres(at, c) - 14);
       const to = inside(c) ? Math.floor(c.y) * N + Math.floor(c.x) : -1;
       const roof = to < 0 ? 18 : rooftopLoss(heights, ids, from, to, SPEAKER_HEIGHT, earHeight(b.height), i + 1, N, 7);
-      level[i] = relativeLevel(d, Math.min(roof, d * 0.09 - 2), Infinity);
+      level[i] = relativeLevel(d, Math.min(roof, d * 0.09 - 2)) + directivityDb(at, c, heading);
       arrival[i] = d / SOUND_SPEED;
     });
-    return { speaker: { x: Math.round(at.x), y: Math.round(at.y) }, level, arrival, rough: true };
+    return { speaker: { x: Math.round(at.x), y: Math.round(at.y) }, heading, level, arrival, rough: true };
   }
 
   /** Can a speaker roll here? */
@@ -211,74 +285,105 @@ export class Street {
   }
 
   /**
-   * Finds a kinder place to stand. One backwards run from the protected
-   * building scores every spot at once, because bass travels the same both
-   * ways. The best few are then run forwards, so the answer never just dumps
-   * the noise on somebody else.
+   * The same party, kinder to the street. It tries, in the order that costs the party least: turning
+   * the speakers, standing them elsewhere around the same dance floor, and, only for one home that is
+   * still awake, moving the whole party up to 45 metres. Every setup is compared with the dance floor
+   * just as loud as before, so nothing is ever won by playing quieter.
+   *
+   * The steps never depend on how fast this device is, so everybody gets the same answer.
    */
-  async kinderSpot(solver: WaveSolver, now: Reading, protect: number, size: SpeakerSize, onTry: (spot: Cell) => void = () => {}, reach = 45, stop?: () => boolean, trim = 0, tries = 12, pane: WindowState = 'open'): Promise<Suggestion | null> {
-    const cells = this.windows[protect]!;
-    if (!cells.length) return null;
-    const openAir = await this.calibrate(solver, stop);
-    let near = cells[0]!;
-    let nearD = Infinity;
-    for (const c of cells) {
-      const d = metres(now.speaker, { x: c % N, y: Math.floor(c / N) });
-      if (d < nearD) { nearD = d; near = c; }
-    }
-    const window = { x: near % N, y: Math.floor(near / N) };
-    const { energy } = await this.run(solver, window, stop);
-    const { ids, heights, buildings } = this.scene;
-    const ear = earHeight(buildings[protect]!.height);
-    const spots: { cell: Cell; level: number }[] = [];
-    const span = Math.floor(reach / CELL);
-    // Stay about as far from every wall as the speaker is now, or the noise only moves next door.
-    let gap = 99;
-    for (const w of this.windows) for (const c of w) gap = Math.min(gap, metres(now.speaker, { x: c % N, y: Math.floor(c / N) }));
-    const room = Math.max(4, Math.min(14, Math.round((0.7 * gap) / CELL)));
-    const loudest = now.level.reduce((a, b) => Math.max(a, b), -Infinity);
-    for (let dy = -span; dy <= span; dy += 4) {
-      for (let dx = -span; dx <= span; dx += 4) {
-        const cell = { x: now.speaker.x + dx, y: now.speaker.y + dy };
-        const i = cell.y * N + cell.x;
-        if (Math.hypot(dx, dy) > span || !inside(cell, 40) || !this.roomToStand(cell, room)) continue;
-        const d = metres(cell, window);
-        const roof = rooftopLoss(heights, ids, i, near, SPEAKER_HEIGHT, ear, protect + 1);
-        spots.push({ cell, level: relativeLevel(d, streetLoss(energy[i]! * BY_THE_WALL, d, openAir), roof) });
+  async plan(solver: WaveSolver, now: Reading, ask: Ask, onTry: (spot: Cell, heading: Heading, done: number, of: number) => void = () => {}, stop?: () => boolean): Promise<Plan | null> {
+    const { protect, size, floor } = ask;
+    if (!this.scene.buildings.length || (protect >= 0 && !this.windows[protect]?.length)) return null;
+    const aims = size !== 'party', was = this.floorLevel(now, floor), were = this.awake(now, size, ask.trim);
+    if (was < -100 || (protect < 0 && !were)) return null;
+    // The same short listen for everybody, the present setup included.
+    const brief = await this.listen(solver, now.speaker, stop, now.heading, SCREEN_S), briefWas = this.floorLevel(brief, floor);
+    type Try = { cell: Cell; heading: Heading; floor: Floor };
+    const tried: (Try & { price: number })[] = [];
+    let done = 0, of = aims ? 20 : 10;
+    const screen = async (list: Try[]) => {
+      for (const t of list) {
+        if (tried.some((o) => o.cell.x === t.cell.x && o.cell.y === t.cell.y && o.heading === t.heading && o.floor === t.floor)) continue;
+        onTry(t.cell, t.heading, ++done, Math.max(of, done));
+        const v = judge(brief, briefWas, ...this.pair(await this.listen(solver, t.cell, stop, t.heading, SCREEN_S), t.floor), ask);
+        tried.push({ ...t, price: fair(v, ROUGH_ROOM) ? price(v, were, protect, metres(t.cell, now.speaker)) : Infinity });
       }
+      return tried.reduce<(typeof tried)[number] | null>((a, b) => (b.price < (a?.price ?? Infinity) ? b : a), null);
+    };
+    const refine = (t: Try | null) => (t && t.heading !== null ? screen([-22.5, 22.5].map((a) => ({ ...t, heading: turned(t.heading! + a) }))) : Promise.resolve(t && tried.find((o) => o === t)!));
+    // 1. Turn them where they stand.
+    if (aims) await refine(await screen(Array.from({ length: 8 }, (_, k) => ({ cell: now.speaker, heading: turned(towards(now.speaker, floor) + k * 45), floor }))));
+    // 2. Stand somewhere else around the same dancers.
+    const room = this.gap(now.speaker), ring: Try[] = [];
+    for (const away of [8, 10, 12]) for (let a = 0; a < 24; a++) {
+      const cell = { x: Math.round(floor.x + (Math.cos((a * Math.PI) / 12) * away) / CELL), y: Math.round(floor.y + (Math.sin((a * Math.PI) / 12) * away) / CELL) };
+      if (!inside(cell, 45) || metres(cell, now.speaker) < 2.5 || !this.roomToStand(cell, room)) continue;
+      for (const h of aims ? [0, -45, 45] : [null]) ring.push({ cell, heading: h === null ? null : turned(towards(cell, floor) + h), floor });
+    }
+    const best = await refine(await screen(this.shortlist(now, ring, ask, 10)));
+    // 3. Still awake? Then the whole party may move, if that helps this home.
+    if (protect >= 0 && (!best || best.price > 0.75)) { of = done + 11; await refine(await screen(await this.elsewhere(solver, now, ask, room, stop))); }
+
+    // The best few get the full waves, and only those numbers count.
+    const finals = tried.filter((t) => t.price < Infinity).sort((a, b) => a.price - b.price).slice(0, 3), full: { plan: Plan; price: number }[] = [];
+    for (const t of finals) {
+      onTry(t.cell, t.heading, of, of);
+      const reading = await this.listen(solver, t.cell, stop, t.heading), v = judge(now, was, ...this.pair(reading, t.floor), ask), moved = metres(t.cell, now.speaker);
+      if (fair(v)) full.push({ price: price(v, were, protect, moved), plan: { reading, floor: t.floor, lift: v.lift, down: v.down, moved, shifted: t.floor !== floor, awake: v.awake } });
+    }
+    const top = full.sort((a, b) => a.price - b.price)[0];
+    // It has to be worth the trouble: better than leaving everything where it is.
+    const stay = judge(now, was, now, was, ask);
+    return top && top.price < price(stay, were, protect) - (protect >= 0 ? 1 : Math.max(1, were * 0.03)) ? top.plan : null;
+  }
+
+  private pair(reading: Reading, floor: Floor): [Reading, number] { return [reading, this.floorLevel(reading, floor)]; }
+
+  /** A quick guess ranks them by what each would cost everybody, before any wave is run. Spots stay five metres apart. */
+  private shortlist<T extends { cell: Cell; heading: Heading; floor: Floor }>(now: Reading, all: T[], ask: Ask, most: number): T[] {
+    const rough = this.guess(now.speaker, now.heading), was = this.floorLevel(rough, ask.floor), were = this.awake(rough, ask.size, ask.trim);
+    const ranked = all.map((t) => { const v = judge(rough, was, ...this.pair(this.guess(t.cell, t.heading), t.floor), ask); return { t, ok: fair(v, ROUGH_ROOM * 2), price: price(v, were, ask.protect, metres(t.cell, now.speaker)) }; });
+    const out: T[] = [];
+    for (const { t, ok } of ranked.sort((a, b) => a.price - b.price)) {
+      if (ok && out.every((o) => metres(o.cell, t.cell) > 5 || (o.cell === t.cell && out.filter((q) => q.cell === t.cell).length < 2))) out.push(t);
+      if (out.length === most) break;
+    }
+    return out;
+  }
+
+  /**
+   * Places the whole party could go for one home's sake. One backwards run from that home scores every
+   * spot at once, because bass travels the same both ways. It knows loudness and not timing, so it can
+   * only shortlist: whether a pair cancels there is for the forward runs to say.
+   */
+  private async elsewhere(solver: WaveSolver, now: Reading, ask: Ask, room: number, stop?: () => boolean, reach = 45) {
+    const { protect, floor, size } = ask, openAir = await this.calibrate(solver, stop), { ids, heights, buildings } = this.scene;
+    let near = 0, nearD = Infinity;
+    for (const c of this.windows[protect]!) { const d = metres(now.speaker, { x: c % N, y: Math.floor(c / N) }); if (d < nearD) { nearD = d; near = c; } }
+    const window = { x: near % N, y: Math.floor(near / N) }, ear = earHeight(buildings[protect]!.height);
+    const { energy } = await this.run(solver, window, stop);
+    const spots: { cell: Cell; level: number }[] = [], span = Math.floor(reach / CELL);
+    for (let dy = -span; dy <= span; dy += 4) for (let dx = -span; dx <= span; dx += 4) {
+      const cell = { x: now.speaker.x + dx, y: now.speaker.y + dy }, i = cell.y * N + cell.x;
+      if (Math.hypot(dx, dy) > span || !inside(cell, 45) || !this.roomToStand(cell, room)) continue;
+      const d = metres(cell, window), roof = rooftopLoss(heights, ids, i, near, SPEAKER_HEIGHT, ear, protect + 1);
+      spots.push({ cell, level: bothRoutes(relativeLevel(d, streetLoss(energy[i]! * BY_THE_WALL, d, openAir)), relativeLevel(d, roof), roof === 0) });
     }
     spots.sort((a, b) => a.level - b.level);
-    const spread: { cell: Cell; level: number }[] = [];
-    for (const s of spots) {
-      if (spread.every((c) => metres(c.cell, s.cell) > 6)) spread.push(s);
-      if (spread.length === 70) break;
+    const out: { cell: Cell; heading: Heading; floor: Floor }[] = [];
+    for (const { cell } of spots.slice(0, 160)) for (const side of [1, -1]) {
+      const f = { x: cell.x + (floor.x - now.speaker.x) * side, y: cell.y + (floor.y - now.speaker.y) * side, r: floor.r };
+      if (inside(f, 45) && this.clear(f.x, f.y, 3)) out.push({ cell, heading: size === 'party' ? null : turned(towards(cell, f)), floor: f });
     }
-    // A quick guess ranks them by what each would cost everybody, before any wave is run.
-    const rough = this.guess(now.speaker), top = (l: Float32Array) => l.reduce((a, b) => Math.max(a, b), -Infinity);
-    const roughTop = top(rough.level);
-    const shortlist = spread.map(({ cell, level }) => {
-      const g = this.guess(cell);
-      const others = turnDown(rough.level, g.level, size, trim, -1, 'open');
-      return { cell, over: top(g.level) - roughTop, cost: Math.max(others, inRoom(level, size, pane) + trim - SLEEP_LIMIT) + level * 0.02 };
-    }).filter((s) => s.over <= 4).sort((a, b) => a.cost - b.cost).slice(0, tries).map((s) => s.cell);
-    // Moving has to be worth it: better than leaving it there and only turning it down.
-    const stay = turnDown(now.level, now.level, size, trim, protect, pane);
-    const options: Suggestion[] = [];
-    const began = performance.now();
-    for (const [tried, cell] of shortlist.entries()) {
-      // The list is best first, so a slow phone can stop early with a good answer.
-      const spent = performance.now() - began;
-      if (tried >= 3 && (spent > 5000 || (spent > 2500 && choose(options)))) break;
-      onTry(cell);
-      const reading = await this.listen(solver, cell, stop);
-      const quieter = now.level[protect]! - reading.level[protect]!;
-      const down = turnDown(now.level, reading.level, size, trim, protect, pane);
-      if (quieter >= 2 && down < stay - 1)
-        options.push({ reading, quieter, moved: metres(cell, now.speaker), down, louder: top(reading.level) - loudest });
-      // Everybody sleeps without losing any bass: no need to look further.
-      if (choose(options)?.down === 0) break;
-    }
-    return choose(options);
+    return this.shortlist(now, out, ask, 8);
+  }
+
+  /** Stay about as far from every wall as the speaker is now, or the noise only moves next door. In cells. */
+  private gap(from: Cell) {
+    let gap = 99;
+    for (const w of this.windows) for (const c of w) gap = Math.min(gap, metres(from, { x: c % N, y: Math.floor(c / N) }));
+    return Math.max(4, Math.min(14, Math.round((0.7 * gap) / CELL)));
   }
 
   /** At least six clear metres, so it is a street and not a gap between two houses. */
@@ -288,10 +393,10 @@ export class Street {
     return true;
   }
 
-  private async run(solver: WaveSolver, source: Cell, stop?: () => boolean) {
+  private async run(solver: WaveSolver, source: Cell, stop?: () => boolean, heading: Heading = null, seconds = LISTEN_S) {
     solver.setWalls(this.mask);
-    solver.reset(source);
-    await solver.advanceGently(Math.round(LISTEN_S / DT), stop);
+    solver.reset(source, heading);
+    await solver.advanceGently(Math.round(seconds / DT), stop);
     return solver.read();
   }
 }

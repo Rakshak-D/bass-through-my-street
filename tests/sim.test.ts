@@ -1,13 +1,16 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { CELL, N, makeFrame, metres, toCell, toLngLat, type LngLat } from '../src/sim/geo';
-import { facades, nearestOpen, rasterise } from '../src/sim/raster';
-import { relativeLevel, rooftopLoss, streetLoss } from '../src/sim/level';
-import { decode, tilesAround, type StreetData } from '../src/data/tiles';
+import { facades, nearestOpen, rasterise, shapes } from '../src/sim/raster';
+import { bothRoutes, relativeLevel, rooftopLoss, streetLoss } from '../src/sim/level';
+import { CITY_M, assemble, tilesAround } from '../src/data/tiles';
+import { clip, own, stitch } from '../src/data/edges';
+import { DEMOS } from '../src/data/places';
+import { DELAY_S, SPACING_M, directivity, directivityDb, pushes, towards, turned } from '../src/sim/rig';
 import { buildCity } from '../src/city/mesh';
 import { parseCoordinates } from '../src/data/places';
 import { hearing } from '../src/sim/hearing';
-import { Street, choose, turnDown } from '../src/sim/street';
+import { Street, judge, price, turnDown, type Reading } from '../src/sim/street';
 import { Way } from '../src/sim/way';
 import { SLEEP_LIMIT, bandOf, inRoom } from '../src/sim/loudness';
 
@@ -74,8 +77,12 @@ describe('bass over the rooftops', () => {
 
 describe('level', () => {
   it('drops 6 dB when open-air distance doubles', () =>
-    expect(relativeLevel(20, 0, 0) - relativeLevel(40, 0, 0)).toBeCloseTo(6.02, 1));
-  it('uses the louder route when one dwarfs the other', () => expect(relativeLevel(10, 30, 8)).toBeCloseTo(-28));
+    expect(relativeLevel(20, 0) - relativeLevel(40, 0)).toBeCloseTo(6.02, 1));
+  it('adds two routes as energy, and counts plain sight once', () => {
+    expect(bothRoutes(-30, -30, false)).toBeCloseTo(-26.99, 2);
+    expect(bothRoutes(-20, -60, false)).toBeCloseTo(-20, 2);
+    expect(bothRoutes(-30, -30, true)).toBe(-30);
+  });
   it('treats silence as a big loss, never NaN', () => expect(streetLoss(0, 50, 1)).toBe(60));
 });
 
@@ -97,14 +104,38 @@ describe('plain words', () => {
 
 describe('real map tiles', () => {
   const center: LngLat = [77.6412, 12.9719];
-  const data: StreetData = { center, buildings: [], neighbours: [], flat: [], green: [], water: [], roads: [], names: [], quiet: [], known: [] };
-  for (const { x, y } of tilesAround(center, 1000)) decode(new Uint8Array(readFileSync(`public/tiles/${x}-${y}.bin`)), x, y, data);
+  const load = (c: LngLat, skip = -1) => assemble(c, tilesAround(c, CITY_M).filter((_, i) => i !== skip).map(({ x, y }) => ({ x, y, bytes: new Uint8Array(readFileSync(`public/tiles/${x}-${y}.bin`)) })), skip < 0 ? 0 : 1);
+  const data = load(center);
   const far = (p: LngLat) => Math.max(Math.abs(p[0] - center[0]) * 111_320 * Math.cos((center[1] * Math.PI) / 180), Math.abs(p[1] - center[1]) * 110_574);
 
   it('keeps only homes that reach the square, even when one feature holds a whole tile of them', () => {
     expect(data.buildings.length).toBeGreaterThan(400);
     expect(data.buildings.length).toBeLessThan(1200);
     for (const b of data.buildings) expect(Math.min(...b.rings[0]!.map(far))).toBeLessThan(290);
+  });
+
+  it('counts every building once, even where four map tiles meet', () => {
+    let joined = 0;
+    for (const d of DEMOS) {
+      const { buildings } = load(d.center), { ids } = rasterise(makeFrame(d.center), buildings), kx = 111_320 * Math.cos((d.center[1] * Math.PI) / 180);
+      const middles = buildings.map((b) => { const r = b.rings[0]!; return [r.reduce((s, p) => s + p[0] * kx, 0) / r.length, r.reduce((s, p) => s + p[1] * 110_574, 0) / r.length] as const; });
+      // The same outline twice would put two middles in one place, and hide the first one on the grid.
+      let closest = Infinity;
+      for (let i = 0; i < middles.length; i++) for (let j = 0; j < i; j++) closest = Math.min(closest, Math.hypot(middles[i]![0] - middles[j]![0], middles[i]![1] - middles[j]![1]));
+      expect(closest).toBeGreaterThan(0.5);
+      const seen = new Set(ids);
+      const hidden = buildings.filter((b, i) => !seen.has(i + 1) && shapes(b)[0]![0]!.every((p) => Math.max(Math.abs(p[0] - d.center[0]) * kx, Math.abs(p[1] - d.center[1]) * 110_574) < 250));
+      expect(hidden.length).toBeLessThanOrEqual(buildings.length * 0.02);
+      joined += buildings.filter((b) => b.more).length;
+    }
+    expect(joined).toBeGreaterThan(0);
+  });
+
+  it('still lays a street when one map tile is missing, and says so', () => {
+    const dadar = DEMOS[1]!.center, part = load(dadar, 1);
+    expect(part.missing).toBe(1);
+    expect(part.buildings.length).toBeGreaterThan(50);
+    expect(part.buildings.length).toBeLessThan(load(dadar).buildings.length);
   });
 
   it('builds a finite mesh for the graphics card', () => {
@@ -146,15 +177,71 @@ describe('real map tiles', () => {
   });
 });
 
-describe('kinder spot', () => {
-  const o = (quieter: number, down: number, louder = 0) => ({ quieter, down, louder });
-  it('picks the spot that costs the party the least bass', () => {
-    expect(choose([o(30, 9), o(9, 2), o(6, 4)])).toEqual(o(9, 2));
-    expect(choose([])).toBeNull();
+describe('buildings on a tile edge', () => {
+  it('joins the two halves and drops the copies', () => {
+    // One house across the line x = 100, seen by both tiles, and one that only the left tile owns.
+    const left = [own([[[80, 10], [120, 10], [120, 30], [80, 30], [80, 10]]], 6, 100, 0, 0), own([[[60, 50], [99, 50], [99, 60], [60, 60], [60, 50]]], 6, 100, 0, 0)];
+    const right = [own([[[-20, 10], [20, 10], [20, 30], [-20, 30], [-20, 10]]], 6, 100, 1, 0), own([[[-40, 50], [-1, 50], [-1, 60], [-40, 60], [-40, 50]]], 6, 100, 1, 0)];
+    expect(right[1]).toBeNull();
+    const pieces = [...left, ...right].filter((p) => p !== null);
+    expect(stitch(pieces).map((g) => g.length).sort()).toEqual([1, 2]);
+    expect(clip([[80, 10], [120, 10], [120, 30], [80, 30], [80, 10]], 100).every(([x]) => x <= 100)).toBe(true);
   });
-  it('never parks the speaker outside somebody else instead', () => {
-    expect(choose([o(20, 0, 14), o(8, 5, 1)])).toEqual(o(8, 5, 1));
-    expect(choose([o(20, 0, 14)])).toBeNull();
+  it('keeps neighbours that only share the line apart', () => {
+    const a = own([[[80, 10], [105, 10], [105, 30], [80, 30], [80, 10]]], 6, 100, 0, 0)!, b = own([[[-5, 40], [20, 40], [20, 60], [-5, 60], [-5, 40]]], 6, 100, 1, 0)!;
+    expect(stitch([a, b]).length).toBe(2);
+  });
+});
+
+describe('two speakers as a team', () => {
+  const db = (deg: number) => 20 * Math.log10(directivity((deg * Math.PI) / 180));
+  it('keeps the front and goes nearly silent behind', () => {
+    expect(db(0)).toBeGreaterThan(-1.5);
+    expect(db(180)).toBeLessThan(-20);
+    expect(db(90)).toBeLessThan(-2);
+  });
+  it('is the same on both sides and turns with the speakers', () => {
+    const at = { x: 300, y: 300 }, spot = (deg: number) => ({ x: 300 + 100 * Math.sin((deg * Math.PI) / 180), y: 300 - 100 * Math.cos((deg * Math.PI) / 180) });
+    for (const off of [30, 90, 150]) {
+      expect(directivityDb(at, spot(off), 0)).toBeCloseTo(directivityDb(at, spot(-off), 0), 6);
+      expect(directivityDb(at, spot(77 + off), 77)).toBeCloseTo(directivityDb(at, spot(off), 0), 6);
+    }
+    expect(directivityDb(at, spot(12), null)).toBe(0);
+  });
+  it('puts the second box behind, upside down and late', () => {
+    const [front, back] = pushes({ x: 100, y: 100 }, 90, CELL);
+    expect(front!.x - back!.x).toBeCloseTo(SPACING_M / CELL, 6);
+    expect(front!.y).toBeCloseTo(back!.y, 6);
+    expect(back!.gain).toBeLessThan(0);
+    expect(back!.delay).toBeCloseTo(DELAY_S, 9);
+    expect(DELAY_S * 1000).toBeCloseTo(4.08, 2);
+    expect(pushes({ x: 100, y: 100 }, null, CELL)).toHaveLength(1);
+  });
+  it('reads a compass', () => {
+    expect(towards({ x: 0, y: 0 }, { x: 5, y: 0 })).toBeCloseTo(90);
+    expect(towards({ x: 0, y: 0 }, { x: 0, y: 5 })).toBeCloseTo(180);
+    expect(turned(-45)).toBe(315);
+  });
+});
+
+describe('a kinder party', () => {
+  const reading = (level: number[]): Reading => ({ speaker: { x: 0, y: 0 }, heading: null, level: Float32Array.from(level), arrival: new Float32Array(level.length) });
+  const ask = { protect: -1, size: 'dj', trim: 0, pane: 'open', floor: { x: 0, y: 0, r: 7 } } as const;
+  it('never wins by playing quieter', () => {
+    // Every home 6 dB down, and the dance floor 6 dB down with them: nothing was gained.
+    const v = judge(reading([-30, -45, -60]), -17, reading([-36, -51, -66]), -23, ask);
+    expect(v.lift).toBeCloseTo(6);
+    expect(v.awake).toBe(1);
+    expect(v.down).toBeCloseTo(0, 5);
+  });
+  it('turns down when aiming would wake a home that slept', () => {
+    const v = judge(reading([-30, -45]), -17, reading([-50, -38]), -17, ask);
+    expect(v.down).toBeGreaterThan(0);
+    expect(v.awake).toBe(0);
+  });
+  it('puts the dance floor first for one home, and the street first for everybody', () => {
+    expect(price({ down: 0, awake: 30 }, 60, 0)).toBeLessThan(price({ down: 4, awake: 5 }, 60, 0));
+    expect(price({ down: 0, awake: 30 }, 60, -1)).toBeLessThan(price({ down: 0, awake: 31 }, 60, -1));
   });
   it('turns down until the chosen home sleeps and nobody new is awake', () => {
     // Three homes: the one being helped, one that was asleep and is now loud, and one that was awake anyway.

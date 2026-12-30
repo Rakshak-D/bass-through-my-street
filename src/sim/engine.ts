@@ -1,10 +1,13 @@
 import { buildCity, type Mesh } from '../city/mesh';
 import { loadStreet, type StreetData } from '../data/tiles';
 import type { Cell, LngLat } from './geo';
-import type { SpeakerSize, WindowState } from './loudness';
 import type { Building } from './raster';
+import type { Heading } from './rig';
 import { Stopped, WaveSolver } from './solver';
-import { Street, type Made, type Reading, type Suggestion } from './street';
+import { Street, type Ask, type Made, type Plan, type Reading } from './street';
+
+/** The street is no longer kept here. Laying it out again brings it back. */
+export const GONE = 'That street is no longer laid out.';
 
 export interface Laid {
   id: number;
@@ -53,10 +56,12 @@ export class Engine {
       if (this.streets.get(`${laid.id}`)) return laid;
     }
     const job = loadStreet(center).then((data) => this.lay(data, data.buildings));
-    job.catch(() => this.laying.drop(key));
+    // A street with a hole in it is shown, but not remembered: the next look may find it whole.
+    job.then((laid) => { if (laid.data.missing) this.laying.drop(key); }, () => this.laying.drop(key));
     return this.laying.set(key, job);
   }
 
+  /** Stands buildings drawn by hand in a street. Always give all of them: each call starts from the map, not from the last call. */
   async extend(id: number, added: Building[]): Promise<Laid> {
     const { data } = this.at(id);
     return this.lay(data, [...data.buildings, ...added]);
@@ -74,7 +79,7 @@ export class Engine {
 
   private at(id: number) {
     const s = this.streets.get(`${id}`);
-    if (!s) throw new Error('That street is no longer laid out.');
+    if (!s) throw new Error(GONE);
     return s;
   }
 
@@ -95,21 +100,21 @@ export class Engine {
     return next;
   }
 
-  async listen(id: number, cell: Cell, stop: Stop = () => false): Promise<Reading> {
+  async listen(id: number, cell: Cell, heading: Heading = null, stop: Stop = () => false): Promise<Reading> {
     this.playing = id;
-    const key = `${id}|${cell.x},${cell.y}`;
+    const key = `${id}|${cell.x},${cell.y}|${heading}`;
     return this.heard.get(key) ?? this.queue(async () => {
       const known = this.heard.get(key);
       if (known) return known;
-      const began = performance.now(), reading = await this.at(id).street.listen(this.solver, cell, stop);
+      const began = performance.now(), reading = await this.at(id).street.listen(this.solver, cell, stop, heading);
       return this.heard.set(key, { ...reading, took: performance.now() - began });
     }, stop);
   }
 
   /** A quick estimate, for devices that cannot run the waves while the speaker rolls. */
-  guess(id: number, at: Cell): Reading { return this.at(id).street.guess(at); }
+  guess(id: number, at: Cell, heading: Heading = null): Reading { return this.at(id).street.guess(at, heading); }
 
-  spot(id: number, now: Reading, protect: number, size: SpeakerSize, trim: number, tries: number, pane: WindowState, onTry: (spot: Cell) => void, stop: Stop = () => false): Promise<Suggestion | null> {
-    return this.queue(() => this.at(id).street.kinderSpot(this.solver, now, protect, size, onTry, undefined, stop, trim, tries, pane), stop);
+  plan(id: number, now: Reading, ask: Ask, onTry: (spot: Cell, heading: Heading, done: number, of: number) => void, stop: Stop = () => false): Promise<Plan | null> {
+    return this.queue(() => this.at(id).street.plan(this.solver, now, ask, onTry, stop), stop);
   }
 }
