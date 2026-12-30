@@ -19,7 +19,7 @@ function packed(laid: Laid): [Laid, Transferable[]] {
 }
 
 self.onmessage = async ({ data }: MessageEvent) => {
-  const { id, stop, ask, args } = data as { id: number; stop?: number; ask: 'load' | 'extend' | 'listen' | 'spot' | 'guess'; args: never[] };
+  const { id, stop, ask, args } = data as { id: number; stop?: number; ask: 'load' | 'extend' | 'listen' | 'plan' | 'guess'; args: never[] };
   if (stop !== undefined) return void stopped.add(stop);
   const halt = () => stopped.has(id);
   try {
@@ -27,9 +27,9 @@ self.onmessage = async ({ data }: MessageEvent) => {
     if (ask === 'load' || ask === 'extend') {
       const [laid, move] = packed(await (engine[ask] as (...a: never[]) => Promise<Laid>)(...args));
       post({ id, value: laid }, move);
-    } else if (ask === 'guess') post({ id, value: engine.guess(...(args as unknown as [number, { x: number; y: number }])) });
+    } else if (ask === 'guess') post({ id, value: engine.guess(...(args as unknown as Parameters<Engine['guess']>)) });
     else if (ask === 'listen') post({ id, value: await (engine.listen as (...a: unknown[]) => Promise<unknown>).call(engine, ...args, halt) });
-    else post({ id, value: await (engine.spot as (...a: unknown[]) => Promise<unknown>).call(engine, ...args, (spot: unknown) => post({ id, tried: spot }), halt) });
+    else post({ id, value: await (engine.plan as (...a: unknown[]) => Promise<unknown>).call(engine, ...args, (...tried: unknown[]) => post({ id, tried }), halt) });
   } catch (e) {
     post({ id, error: (e as Error).message, kind: e instanceof Stopped ? 'stopped' : e instanceof Unsupported ? 'unsupported' : 'other' });
   } finally {

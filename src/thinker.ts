@@ -1,12 +1,19 @@
 import type { Laid } from './sim/engine';
-import { Engine } from './sim/engine';
+import { Engine, GONE } from './sim/engine';
 import type { Cell, LngLat } from './sim/geo';
-import type { SpeakerSize, WindowState } from './sim/loudness';
+import type { Heading } from './sim/rig';
 import type { Building } from './sim/raster';
 import { Stopped, Unsupported } from './sim/solver';
-import type { Reading, Suggestion } from './sim/street';
+import type { Ask, Plan, Reading } from './sim/street';
 
-interface Job { ok: (v: never) => void; no: (e: Error) => void; tried?: (spot: Cell) => void }
+type Tried = (spot: Cell, heading: Heading, done: number, of: number) => void;
+interface Job { ok: (v: never) => void; no: (e: Error) => void; tried?: Tried }
+type Task = 'load' | 'extend' | 'listen' | 'plan' | 'guess';
+
+/** A worker that has said nothing by now is not going to. */
+const PATIENCE = 12_000;
+/** After this many crashes the work moves to the page itself. */
+const MOST_CRASHES = 2;
 
 /** The page's side of the engine. Uses a worker where it can, and this thread where it cannot. */
 export class Thinker {
@@ -14,27 +21,51 @@ export class Thinker {
   private here: Engine | null = null;
   private jobs = new Map<number, Job>();
   private count = 0;
-  private ready: Promise<void>;
+  private crashes = 0;
+  private ready!: Promise<void>;
+  /**
+   * The page's own numbers for streets. A fresh engine knows none of the old ones, so this
+   * remembers how each was made and lays it out again when somebody asks for it.
+   */
+  private streets = new Map<number, { made: () => Promise<Laid>; engine: number; life: number }>();
+  private life = 0;
 
-  constructor() {
+  constructor() { this.start(); }
+
+  private start() {
+    this.life++;
     this.ready = new Promise<void>((ok, no) => {
-      const settle = () => { try { this.worker?.terminate(); this.worker = null; this.here = new Engine(); ok(); } catch (e) { no(e); } };
-      if (typeof OffscreenCanvas === 'undefined') return settle();
-      try {
-        this.worker = new Worker(new URL('./engine.worker.ts', import.meta.url), { type: 'module' });
-      } catch {
-        return settle();
-      }
+      const myself = () => { try { this.drop(); this.here = new Engine(); ok(); } catch (e) { no(e); } };
+      if (typeof OffscreenCanvas === 'undefined' || typeof Worker === 'undefined' || this.crashes >= MOST_CRASHES) return myself();
+      let worker: Worker;
+      try { worker = this.worker = new Worker(new URL('./engine.worker.ts', import.meta.url), { type: 'module' }); } catch { return myself(); }
       let answered = false;
-      this.worker.onerror = () => { if (!answered) { answered = true; settle(); } };
-      this.worker.onmessage = ({ data }) => {
+      const late = setTimeout(() => { if (!answered) { answered = true; myself(); } }, PATIENCE);
+      const broken = (why: string) => {
+        if (worker !== this.worker) return;
+        clearTimeout(late);
+        // Never even started: do the work here. Died later: tell everybody who is waiting, then begin again.
+        if (!answered) { answered = true; return myself(); }
+        this.crashes++;
+        this.drop();
+        const waiting = [...this.jobs.values()];
+        this.jobs.clear();
+        this.start();
+        for (const job of waiting) job.no(new Error(why));
+      };
+      worker.onerror = (e) => { e.preventDefault?.(); broken('The wave engine crashed.'); };
+      worker.onmessageerror = () => broken('The wave engine sent something unreadable.');
+      worker.onmessage = ({ data }) => {
+        if (worker !== this.worker) return;
         if ('ready' in data) {
+          if (answered) return;
           answered = true;
-          return data.ready ? ok() : settle();
+          clearTimeout(late);
+          return data.ready ? ok() : myself();
         }
         const job = this.jobs.get(data.id);
         if (!job) return;
-        if ('tried' in data) return job.tried?.(data.tried);
+        if ('tried' in data) return job.tried?.(...(data.tried as Parameters<Tried>));
         this.jobs.delete(data.id);
         if (data.error === undefined) return job.ok(data.value as never);
         job.no(data.kind === 'stopped' ? new Stopped() : data.kind === 'unsupported' ? new Unsupported(data.error) : new Error(data.error));
@@ -43,27 +74,63 @@ export class Thinker {
     this.ready.catch(() => undefined);
   }
 
-  private async ask<T>(ask: 'load' | 'extend' | 'listen' | 'spot' | 'guess', args: unknown[], signal?: AbortSignal, tried?: (spot: Cell) => void): Promise<T> {
+  private drop() {
+    const old = this.worker;
+    this.worker = null;
+    old?.terminate();
+  }
+
+  private async ask<T>(ask: Task, args: unknown[], signal?: AbortSignal, tried?: Tried): Promise<T> {
     await this.ready;
     if (signal?.aborted) throw new Stopped();
     if (this.here) {
       const stop = () => !!signal?.aborted;
-      const extra = ask === 'listen' ? [stop] : ask === 'spot' ? [tried ?? (() => {}), stop] : [];
+      const extra = ask === 'listen' ? [stop] : ask === 'plan' ? [tried ?? (() => {}), stop] : [];
       return (this.here[ask] as (...a: unknown[]) => unknown).call(this.here, ...args, ...extra) as Promise<T>;
     }
-    const id = ++this.count;
-    return new Promise<T>((ok, no) => {
-      this.jobs.set(id, { ok: ok as (v: never) => void, no, tried });
-      signal?.addEventListener('abort', () => { if (this.jobs.has(id)) this.worker!.postMessage({ stop: id }); }, { once: true });
-      this.worker!.postMessage({ id, ask, args });
-    });
+    const id = ++this.count, worker = this.worker!;
+    const stop = () => { if (this.jobs.has(id)) worker.postMessage({ stop: id }); };
+    try {
+      return await new Promise<T>((ok, no) => {
+        this.jobs.set(id, { ok: ok as (v: never) => void, no, tried });
+        signal?.addEventListener('abort', stop, { once: true });
+        worker.postMessage({ id, ask, args });
+      });
+    } finally {
+      this.jobs.delete(id);
+      signal?.removeEventListener('abort', stop);
+    }
   }
 
-  load(center: LngLat) { return this.ask<Laid>('load', [center]); }
-  extend(id: number, added: Building[]) { return this.ask<Laid>('extend', [id, added]); }
-  listen(id: number, cell: Cell, signal?: AbortSignal) { return this.ask<Reading>('listen', [id, cell], signal); }
-  guess(id: number, cell: Cell) { return this.ask<Reading>('guess', [id, cell]); }
-  spot(id: number, now: Reading, protect: number, size: SpeakerSize, trim: number, tries: number, pane: WindowState, tried: (spot: Cell) => void, signal?: AbortSignal) {
-    return this.ask<Suggestion | null>('spot', [id, now, protect, size, trim, tries, pane], signal, tried);
+  /** Lays a street out and gives it a number of the page's own. */
+  private async lay(made: () => Promise<Laid>): Promise<Laid> {
+    const laid = await made(), id = ++this.count;
+    this.streets.set(id, { made, engine: laid.id, life: this.life });
+    if (this.streets.size > 40) this.streets.delete(this.streets.keys().next().value!);
+    return { ...laid, id };
   }
+
+  /** Asks about a street, laying it out again first if the engine has lost it. */
+  private async about<T>(id: number, job: (engine: number) => Promise<T>): Promise<T> {
+    const s = this.streets.get(id);
+    if (!s) throw new Error(GONE);
+    // The street in use is always the last to be forgotten.
+    this.streets.delete(id);
+    this.streets.set(id, s);
+    const again = async () => { const life = this.life; s.engine = (await s.made()).id; s.life = life; };
+    await this.ready.catch(() => undefined);
+    if (s.life !== this.life) await again();
+    try { return await job(s.engine); } catch (e) {
+      if ((e as Error).message !== GONE) throw e;
+      await again();
+      return job(s.engine);
+    }
+  }
+
+  load(center: LngLat) { return this.lay(() => this.ask<Laid>('load', [center])); }
+  /** `added` is every building drawn by hand so far, not only the newest. */
+  extend(id: number, added: Building[]) { return this.lay(() => this.about(id, (e) => this.ask<Laid>('extend', [e, added]))); }
+  listen(id: number, cell: Cell, heading: Heading = null, signal?: AbortSignal) { return this.about(id, (e) => this.ask<Reading>('listen', [e, cell, heading], signal)); }
+  guess(id: number, cell: Cell, heading: Heading = null) { return this.about(id, (e) => this.ask<Reading>('guess', [e, cell, heading])); }
+  plan(id: number, now: Reading, ask: Ask, tried: Tried, signal?: AbortSignal) { return this.about(id, (e) => this.ask<Plan | null>('plan', [e, now, ask], signal, tried)); }
 }
