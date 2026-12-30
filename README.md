@@ -2,6 +2,8 @@
 
 Drop a loudspeaker on your real street. Watch the bass bend round the buildings and into people's homes, hear it from any bedroom, then find a kinder spot for it.
 
+**Try it: https://bass-through-my-street-mocha.vercel.app** (headphones on)
+
 Built for HACKMAS, 30 and 31 December 2026, because the deadline is New Year's Eve and every street is about to get a speaker.
 
 ## What you can do
