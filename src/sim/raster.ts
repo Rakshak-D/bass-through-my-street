@@ -4,7 +4,11 @@ export interface Building {
   /** Outer ring first, then any courtyards. */
   rings: LngLat[][];
   height: number;
+  /** The rest of a building that a map tile's edge cut in two. */
+  more?: LngLat[][][];
 }
+/** Every closed shape a building is made of. Nearly always one. */
+export const shapes = (b: Building) => (b.more ? [b.rings, ...b.more] : [b.rings]);
 
 export interface Scene {
   /** 0 = open air, otherwise building index + 1. Row 0 is north. */
@@ -17,8 +21,8 @@ export interface Scene {
 export function rasterise(frame: Frame, buildings: Building[], n = N): Scene {
   const ids = new Int32Array(n * n);
   const heights = new Float32Array(n * n);
-  buildings.forEach((b, index) => {
-    const rings = b.rings.map((r) => r.map((p) => toCell(frame, p)));
+  buildings.forEach((b, index) => shapes(b).forEach((shape) => {
+    const rings = shape.map((r) => r.map((p) => toCell(frame, p)));
     let minY = Infinity;
     let maxY = -Infinity;
     for (const p of rings[0] ?? []) {
@@ -47,7 +51,7 @@ export function rasterise(frame: Frame, buildings: Building[], n = N): Scene {
         }
       }
     }
-  });
+  }));
   return { ids, heights, buildings };
 }
 

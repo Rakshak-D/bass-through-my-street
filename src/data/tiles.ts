@@ -2,6 +2,7 @@ import { VectorTile, type VectorTileFeature } from '@mapbox/vector-tile';
 import { PbfReader } from 'pbf';
 import { SIZE_M, type LngLat } from '../sim/geo';
 import type { Building } from '../sim/raster';
+import { own, stitch, type Piece } from './edges';
 
 const TILEJSON = 'https://tiles.openfreemap.org/planet';
 const ZOOM = 14;
@@ -27,6 +28,8 @@ export interface StreetData {
   quiet: QuietPlace[];
   /** Shops, halls and offices with a name on the map. */
   known: { name: string; at: LngLat; hall: boolean }[];
+  /** Map tiles that would not load, out of how many. Zero means the street is whole. */
+  missing: number;
 }
 
 const KINDS: Record<string, PlaceKind> = {
@@ -68,51 +71,82 @@ let saved: Promise<Set<string>> | null = null;
 const savedTiles = () => (saved ??= fetch(`${import.meta.env.BASE_URL}tiles/index.json`, { signal: AbortSignal.timeout(PATIENCE) })
   .then((r) => { if (!r.ok) throw new Error('No saved list.'); return r.json(); }).then((l: string[]) => new Set(l)).catch(() => { saved = null; return new Set<string>(); }));
 
+/** Asks again, twice, when a server is busy or stumbles. Anything else is a real answer. */
+async function politely(url: string): Promise<Uint8Array> {
+  for (let go = 0; ; go++) {
+    const r = await fetch(url, { signal: AbortSignal.timeout(PATIENCE) });
+    if (r.ok) return new Uint8Array(await r.arrayBuffer());
+    if (go === 2 || !(r.status === 429 || r.status >= 500)) throw new Error(`Map tile answered ${r.status}`);
+    const asked = Number(r.headers.get('retry-after'));
+    await new Promise((ok) => setTimeout(ok, Math.min(3000, asked > 0 ? asked * 1000 : 400 * 3 ** go)));
+  }
+}
+
 const cache = new Map<string, Promise<Uint8Array>>();
 function tileBytes(x: number, y: number) {
   const key = `${x}-${y}`;
   let job = cache.get(key);
   if (!job) {
-    job = (async () => {
-      const url = (await savedTiles()).has(key)
-        ? `${import.meta.env.BASE_URL}tiles/${key}.bin`
-        : (await tileTemplate()).replace('{z}', `${ZOOM}`).replace('{x}', `${x}`).replace('{y}', `${y}`);
-      const r = await fetch(url, { signal: AbortSignal.timeout(PATIENCE) });
-      if (!r.ok) throw new Error(`Map tile answered ${r.status}`);
-      return new Uint8Array(await r.arrayBuffer());
-    })();
+    const mine = () => politely(`${import.meta.env.BASE_URL}tiles/${key}.bin`).then((b) => { if (!readable(b)) throw new Error('A saved tile is broken.'); return b; });
+    const theirs = async () => politely((await tileTemplate()).replace('{z}', `${ZOOM}`).replace('{x}', `${x}`).replace('{y}', `${y}`)).then((b) => { if (!readable(b)) throw new Error('That was not a map tile.'); return b; });
+    // Saved tiles first. If one is broken the map service has it, and if the service is down it may still be saved.
+    job = savedTiles().then((list) => (list.has(key) ? mine().catch(theirs) : theirs().catch((e) => (list.size ? Promise.reject(e) : mine().catch(() => Promise.reject(e))))));
     job.catch(() => cache.delete(key));
     cache.set(key, job);
     if (cache.size > 24) cache.delete(cache.keys().next().value!);
   }
   return job;
 }
+/** A café's sign-in page also answers "OK". */
+function readable(b: Uint8Array) {
+  try { return !b.length || Object.keys(new VectorTile(new PbfReader(b)).layers).length > 0; } catch { return false; }
+}
 
 export async function loadStreet(center: LngLat): Promise<StreetData> {
-  const tiles = tilesAround(center, CITY_M);
-  const bytes = await Promise.all(tiles.map(({ x, y }) => tileBytes(x, y)));
-  const out: StreetData = { center, buildings: [], neighbours: [], flat: [], green: [], water: [], roads: [], names: [], quiet: [], known: [] };
-  try {
-    bytes.forEach((b, i) => decode(b, tiles[i]!.x, tiles[i]!.y, out));
-  } catch (e) {
-    // Something else answered in the map's name, such as a café's sign-in page. Ask again next time.
-    for (const { x, y } of tiles) cache.delete(`${x}-${y}`);
-    throw e;
+  const tiles = tilesAround(center, CITY_M), got = await Promise.allSettled(tiles.map(({ x, y }) => tileBytes(x, y)));
+  const [here] = tilesAround(center, 0), middle = got[tiles.findIndex((t) => t.x === here!.x && t.y === here!.y)]!;
+  // Without the piece you are standing on there is no street to show.
+  if (middle.status === 'rejected') throw middle.reason;
+  return assemble(center, tiles.flatMap(({ x, y }, i) => { const g = got[i]!; return g.status === 'fulfilled' ? [{ x, y, bytes: g.value }] : []; }), got.filter((g) => g.status === 'rejected').length);
+}
+
+/** Puts map tiles together into one street, with every building counted once. */
+export function assemble(center: LngLat, tiles: { x: number; y: number; bytes: Uint8Array }[], missing = 0): StreetData {
+  const out: StreetData = { center, buildings: [], neighbours: [], flat: [], green: [], water: [], roads: [], names: [], quiet: [], known: [], missing };
+  const pieces: Piece[] = [], place = near(center);
+  for (const { x, y, bytes } of tiles) decode(bytes, x, y, out, pieces);
+  for (const group of stitch(pieces)) {
+    const parts = group.map((i) => pieces[i]!), all = parts.map((p) => place(p.rings[0]!));
+    const far = Math.min(...all.map((a) => a.near)), square = Math.min(...all.map((a) => a.square));
+    if (far >= CITY_M) continue;
+    const [first, ...more] = parts.map((p) => p.rings), b: Building = { rings: first!, height: Math.max(...parts.map((p) => p.height)), ...(more.length ? { more } : {}) };
+    if (square < SIZE_M / 2) out.buildings.push(b);
+    else if (far < TALL_M) out.neighbours.push(b);
+    else out.flat.push(first!, ...more);
   }
-  const seen = new Set<string>();
-  out.quiet = out.quiet.filter((q) => {
-    const key = `${q.kind}|${q.name || q.at.join()}`;
-    return !seen.has(key) && seen.add(key);
-  });
+  const once = <T,>(list: T[], key: (t: T) => string) => { const seen = new Set<string>(); return list.filter((t) => { const k = key(t); return !seen.has(k) && seen.add(k); }); };
+  out.quiet = once(out.quiet, (q) => `${q.kind}|${q.name || q.at.map((v) => v.toFixed(5)).join()}`);
+  out.known = once(out.known, (k) => `${k.name}|${k.at.map((v) => v.toFixed(5)).join()}`);
   return out;
 }
 
-export function decode(bytes: Uint8Array, tx: number, ty: number, out: StreetData) {
+/** How far a line is from the middle: as the crow flies, and as a square measures it. */
+function near([lng0, lat0]: LngLat) {
+  const kx = 111_320 * Math.cos((lat0 * Math.PI) / 180);
+  return (line: LngLat[]) => {
+    let w = Infinity, e = -Infinity, s = Infinity, n = -Infinity;
+    for (const [lng, lat] of line) { w = Math.min(w, lng); e = Math.max(e, lng); s = Math.min(s, lat); n = Math.max(n, lat); }
+    const dx = Math.max((w - lng0) * kx, (lng0 - e) * kx, 0), dy = Math.max((s - lat0) * 110_574, (lat0 - n) * 110_574, 0);
+    return { near: Math.hypot(dx, dy), square: Math.max(dx, dy) };
+  };
+}
+
+function decode(bytes: Uint8Array, tx: number, ty: number, out: StreetData, pieces: Piece[]) {
   const tile = new VectorTile(new PbfReader(bytes));
   const [lng0, lat0] = out.center;
   const kx = 111_320 * Math.cos((lat0 * Math.PI) / 180);
   /** Reads one layer, converting only the features that reach the drawn city. */
-  const each = (name: string, use: (f: VectorTileFeature, rings: LngLat[][], near: number) => void) => {
+  const each = (name: string, use: (f: VectorTileFeature, rings: LngLat[][], near: number, shape: { x: number; y: number }[][], toMap: (x: number, y: number) => LngLat) => void) => {
     const layer = tile.layers[name];
     for (let i = 0; layer && i < layer.length; i++) {
       const f = layer.feature(i);
@@ -133,31 +167,22 @@ export function decode(bytes: Uint8Array, tx: number, ty: number, out: StreetDat
       const dx = Math.max((a[0] - lng0) * kx, (lng0 - b[0]) * kx, 0);
       const dy = Math.max((a[1] - lat0) * 110_574, (lat0 - b[1]) * 110_574, 0);
       const near = Math.hypot(dx, dy);
-      if (near < CITY_M) use(f, shape.map((r) => r.map((p) => toMap(p.x, p.y))), near);
+      if (near < CITY_M) use(f, shape.map((r) => r.map((p) => toMap(p.x, p.y))), near, shape, toMap);
     }
   };
   // One feature can hold every building in the tile, so each outline is placed on its own.
-  const reach = (line: LngLat[]) => {
-    let w = Infinity, e = -Infinity, s = Infinity, n = -Infinity;
-    for (const [lng, lat] of line) { w = Math.min(w, lng); e = Math.max(e, lng); s = Math.min(s, lat); n = Math.max(n, lat); }
-    const dx = Math.max((w - lng0) * kx, (lng0 - e) * kx, 0), dy = Math.max((s - lat0) * 110_574, (lat0 - n) * 110_574, 0);
-    return { near: Math.hypot(dx, dy), square: Math.max(dx, dy) };
-  };
-  const close = (line: LngLat[]) => reach(line).near < CITY_M;
-  each('building', (f, rings) => {
+  const reach = near(out.center), close = (line: LngLat[]) => reach(line).near < CITY_M;
+  each('building', (f, _, __, shape, toMap) => {
     const height = Math.min(200, Math.max(3, Number(f.properties['render_height']) || 6));
-    for (const shape of split(rings)) {
-      const { near, square } = reach(shape[0]!);
-      if (near >= CITY_M) continue;
-      if (square < SIZE_M / 2) out.buildings.push({ rings: shape, height });
-      else if (near < TALL_M) out.neighbours.push({ rings: shape, height });
-      else out.flat.push(shape);
+    for (const rings of split(shape.map((r) => r.map((p): [number, number] => [p.x, p.y])))) {
+      const piece = own(rings, height, f.extent, tx, ty);
+      if (piece) pieces.push({ ...piece, rings: piece.rings.map((r) => r.map(([x, y]) => toMap(x, y))) });
     }
   });
-  const near = (rings: LngLat[][]) => split(rings).filter((shape) => close(shape[0]!));
-  each('landcover', (f, rings) => { if (['grass', 'wood'].includes(String(f.properties['class']))) out.green.push(...near(rings)); });
-  each('park', (f, rings) => { if (f.type === 3) out.green.push(...near(rings)); });
-  each('water', (_, rings) => out.water.push(...near(rings)));
+  const nearby = (rings: LngLat[][]) => split(rings).filter((shape) => close(shape[0]!));
+  each('landcover', (f, rings) => { if (['grass', 'wood'].includes(String(f.properties['class']))) out.green.push(...nearby(rings)); });
+  each('park', (f, rings) => { if (f.type === 3) out.green.push(...nearby(rings)); });
+  each('water', (_, rings) => out.water.push(...nearby(rings)));
   each('transportation', (f, lines) => {
     const road = ROADS[String(f.properties['class'])];
     if (road && f.type === 2) for (const line of lines) if (line.length > 1 && close(line)) out.roads.push({ kind: road[0], width: road[1], line });

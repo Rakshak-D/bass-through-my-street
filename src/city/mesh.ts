@@ -1,6 +1,6 @@
 import earcut from 'earcut';
 import type { LngLat } from '../sim/geo';
-import type { Building } from '../sim/raster';
+import { shapes, type Building } from '../sim/raster';
 import type { StreetData } from '../data/tiles';
 
 /** Everything is built in metres east and north of the street's centre. */
@@ -50,8 +50,8 @@ type ToMetres = (p: LngLat) => [number, number];
 /** x y z | normal x, normal y, kind (a wall's kind carries its height in kilometres) | home id (-1 is outside the square), metres along the wall, seed */
 function homeMesh(homes: Building[], neighbours: Building[], m: ToMetres): Mesh {
   const out = new Pile(HOME_STRIDE, 1 << 16);
-  const add = (b: Building, id: number, seed: number) => {
-    const rings = b.rings.map((r) => r.slice(0, -1).map(m)).filter((r) => r.length > 2);
+  const add = (b: Building, id: number, seed: number) => shapes(b).forEach((shape, part) => {
+    const rings = shape.map((r) => r.slice(0, -1).map(m)).filter((r) => r.length > 2);
     if (!rings.length) return;
     const wall = WALL + Math.min(0.4, b.height / 1000);
     let outer = 0;
@@ -79,7 +79,7 @@ function homeMesh(homes: Building[], neighbours: Building[], m: ToMetres): Mesh 
     for (const r of rings.slice(1)) { holes.push(at); at += r.length; }
     for (const i of earcut(flat, holes)) out.push(flat[i * 2]!, flat[i * 2 + 1]!, b.height, 0, 0, ROOF, id, 0, seed);
     // The black water tank on nearly every Indian roof.
-    if (id >= 0 && outer > 45 && outer < 900 && hash(seed * 91) < 0.55) {
+    if (id >= 0 && !part && outer > 45 && outer < 900 && hash(seed * 91) < 0.55) {
       const [px, py] = rings[0]![Math.floor(hash(seed * 37) * rings[0]!.length)]!;
       let cx = 0, cy = 0;
       for (const [x, y] of rings[0]!) { cx += x / rings[0]!.length; cy += y / rings[0]!.length; }
@@ -94,7 +94,7 @@ function homeMesh(homes: Building[], neighbours: Building[], m: ToMetres): Mesh 
         v(x, y, top + 0.35, 0, 0); v(x1, y1, top, 0, 0); v(x2, y2, top, 0, 0);
       }
     }
-  };
+  });
   homes.forEach((b, i) => add(b, i, hash(i)));
   neighbours.forEach((b, i) => add(b, -1, hash(i + 5000)));
   return out.done();
