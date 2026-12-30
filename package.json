@@ -1,0 +1,26 @@
+{
+  "name": "bass-through-my-street",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "places": "node scripts/save-places.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/anek-latin": "^6.0.1",
+    "@fontsource/modak": "^6.0.0",
+    "@mapbox/vector-tile": "^3.0.0",
+    "maplibre-gl": "^6.23.1",
+    "pbf": "^5.2.1"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

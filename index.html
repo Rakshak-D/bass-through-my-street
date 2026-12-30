@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bass Through My Street</title>
+<meta name="description" content="Drop a loudspeaker on your real street. Watch the bass find every bedroom, hear it from inside, and find a kinder spot.">
+<meta name="theme-color" content="#1b1140">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+</head>
+<body>
+<div id="map" role="application" aria-label="Street map. Drag the loudspeaker, or press a building to hear it from inside."></div>
+
+<header class="sign">
+  <h1>Bass Through<br>My Street</h1>
+  <form id="search" role="search" autocomplete="off">
+    <label class="sr" for="q">Find your street</label>
+    <input id="q" name="q" type="search" placeholder="Find your street" enterkeyhint="search" maxlength="120">
+    <button type="submit" aria-label="Search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg></button>
+    <button type="button" id="locate" aria-label="Use my location"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+  </form>
+  <div id="results" hidden></div>
+</header>
+
+<aside id="home" class="home" hidden aria-live="polite">
+  <button type="button" id="home-close" class="plain close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+  <h2 id="home-word"></h2>
+  <p id="home-line"></p>
+  <p id="home-where" class="where"></p>
+  <button type="button" id="listen" class="big"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="play" d="M8 5v14l11-7z"/><path class="stop" d="M7 6h10v12H7z"/></svg><span>Hear it from this bedroom</span></button>
+  <div class="pair" role="group" aria-label="Where you are listening">
+    <button type="button" data-ear="open" aria-pressed="true">Window open</button>
+    <button type="button" data-ear="closed" aria-pressed="false">Window shut</button>
+    <button type="button" data-ear="street" aria-pressed="false">At the speaker</button>
+  </div>
+  <button type="button" id="kinder" class="line">Find a kinder spot for this home</button>
+  <div id="answer" hidden></div>
+</aside>
+
+<section class="dock" aria-label="Sound">
+  <p id="count" class="count" aria-live="polite">Unloading the speakers…</p>
+  <div class="controls">
+    <div class="pair sizes" role="group" aria-label="Speaker size">
+      <button type="button" data-size="party" aria-pressed="false">House party</button>
+      <button type="button" data-size="dj" aria-pressed="true">DJ box</button>
+      <button type="button" data-size="wedding" aria-pressed="false">Wedding stack</button>
+    </div>
+    <button type="button" id="song" class="plain">Use my song</button>
+    <input id="song-file" type="file" accept="audio/*" hidden>
+    <button type="button" id="draw" class="plain">Add a building</button>
+    <button type="button" id="about" class="plain">How true is this?</button>
+  </div>
+  <ol class="legend" aria-label="What the colours mean">
+    <li data-band="calm">Barely there</li><li data-band="thump">Dull thump</li><li data-band="awake">Hard to sleep</li><li data-band="shake">Shakes the room</li>
+  </ol>
+</section>
+
+<div id="drawing" class="strip" hidden>
+  <span id="drawing-text">Tap the corners of the missing building.</span>
+  <button type="button" id="draw-done" disabled>Build it</button>
+  <button type="button" id="draw-cancel" class="plain">Cancel</button>
+</div>
+<div id="toast" class="strip" role="status" hidden></div>
+
+<dialog id="truth" aria-labelledby="truth-title">
+  <h2 id="truth-title">How true is this?</h2>
+  <p>The waves are real physics. Your graphics card solves the wave equation around the real building outlines on OpenStreetMap, thousands of times for every kick. What you see runs five times slower than real sound.</p>
+  <h3>What is estimated</h3>
+  <ul>
+    <li>Bass that climbs over rooftops uses the screening formula from ISO 9613-2. Many buildings have no mapped height, so we assume a low one.</li>
+    <li>Speaker strength and how much a window blocks are typical values, not yours.</li>
+    <li>Bass only. Voices, wind, trees and slopes are left out.</li>
+    <li>Quiet and loud are drawn closer together in your headphones, so nothing hurts. Headphones matter: most phones cannot play bass.</li>
+  </ul>
+  <p><strong>Use it to compare spots, not as a decibel reading or legal evidence.</strong></p>
+  <h3>The rule in India</h3>
+  <p>Loudspeakers need written permission. Outdoors they are not allowed from 10 pm to 6 am, unless the state allows a festive night up to midnight. A state can declare at least 100 metres around hospitals, schools and courts a silence zone. <a href="https://www.casemine.com/act/in/5f5f12609fca195c05ccf1ae" target="_blank" rel="noopener">Noise Pollution Rules, 2000</a>. Check with your local police or pollution board.</p>
+  <p class="fine">Your song and location stay on this device. Street searches go to Photon or OpenStreetMap, and map tiles come from OpenFreeMap.</p>
+  <button type="button" id="truth-close" class="big">Back to the street</button>
+</dialog>
+
+<div id="fatal" hidden></div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

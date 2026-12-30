@@ -1,0 +1,217 @@
+import { CELL, N, inside, makeFrame, metres, toCell, toLngLat, type Cell, type Frame, type LngLat } from './geo';
+import { SPEAKER_HEIGHT, SOUND_SPEED, earHeight, relativeLevel, rooftopLoss, streetLoss } from './level';
+import { SLEEP_LIMIT, inRoom, type SpeakerSize } from './loudness';
+import { facades, nearestOpen, rasterise, type Building, type Scene } from './raster';
+import { DT, type WaveSolver } from './solver';
+
+/** Long enough for bass to cross the square and rattle around the lanes. */
+export const LISTEN_S = 1.5;
+
+export interface Reading {
+  speaker: Cell;
+  /** dB relative to one metre from the speaker, one per building. */
+  level: Float32Array;
+  /** Seconds until the bass arrives, one per building. */
+  arrival: Float32Array;
+}
+
+export interface Suggestion {
+  reading: Reading;
+  /** dB of bass taken away from the protected building. */
+  quieter: number;
+  /** The same for walking the same distance directly away. */
+  walkingAway: number;
+  moved: number;
+  awakeBefore: number;
+  awakeAfter: number;
+}
+
+/** Quietest for this home, but only among spots that leave the neighbourhood no worse off. */
+export function choose<T extends Pick<Suggestion, 'quieter' | 'awakeBefore' | 'awakeAfter'>>(options: T[]): T | null {
+  const fair = options.filter((o) => o.awakeAfter <= o.awakeBefore);
+  return fair.sort((a, b) => b.quieter - a.quieter)[0] ?? null;
+}
+
+export class Street {
+  readonly frame: Frame;
+  readonly scene: Scene;
+  readonly centres: LngLat[];
+  private windows: Int32Array[];
+  private static openAir = 0;
+
+  constructor(center: LngLat, buildings: Building[]) {
+    this.frame = makeFrame(center);
+    this.scene = rasterise(this.frame, buildings);
+    this.windows = facades(this.scene);
+    this.centres = buildings.map((b) => {
+      const ring = b.rings[0]!;
+      const n = Math.max(1, ring.length - 1);
+      let x = 0, y = 0;
+      for (let i = 0; i < n; i++) { x += ring[i]![0]; y += ring[i]![1]; }
+      return [x / n, y / n];
+    });
+  }
+
+  /** The closest place a speaker could really stand, or null outside the square. */
+  stand(at: LngLat): Cell | null {
+    const c = toCell(this.frame, at);
+    return inside(c, 40) ? nearestOpen(this.scene, c.x, c.y) : null;
+  }
+
+  lngLat(c: Cell) {
+    return toLngLat(this.frame, { x: c.x + 0.5, y: c.y + 0.5 });
+  }
+
+  outline(i: number) {
+    return this.scene.buildings[i]!.rings.map((r) => r.map((q) => toCell(this.frame, q)));
+  }
+
+  buildingAt(at: LngLat): number | null {
+    const c = toCell(this.frame, at);
+    if (!inside(c)) return null;
+    const id = this.scene.ids[Math.floor(c.y) * N + Math.floor(c.x)]!;
+    return id ? id - 1 : null;
+  }
+
+  nearestBuilding(at: LngLat, within = 40): number | null {
+    const hit = this.buildingAt(at);
+    if (hit !== null) return hit;
+    const c = toCell(this.frame, at);
+    let best: number | null = null;
+    let bestD = within / CELL;
+    this.centres.forEach((p, i) => {
+      const q = toCell(this.frame, p);
+      const d = Math.hypot(q.x - c.x, q.y - c.y);
+      if (d < bestD && this.windows[i]!.length) { bestD = d; best = i; }
+    });
+    return best;
+  }
+
+  /** Open-air energy times distance: what a street with no buildings would give. */
+  private async calibrate(solver: WaveSolver) {
+    if (Street.openAir) return Street.openAir;
+    solver.setWalls(new Int32Array(N * N));
+    solver.reset({ x: N / 2, y: N / 2 });
+    await solver.advanceGently(Math.round(0.4 / DT));
+    const cells = Math.round(50 / CELL);
+    Street.openAir = solver.read().energy[(N / 2) * N + N / 2 + cells]! * cells * CELL;
+    return Street.openAir;
+  }
+
+  async listen(solver: WaveSolver, speaker: Cell): Promise<Reading> {
+    const openAir = await this.calibrate(solver);
+    const { energy, arrival } = await this.run(solver, speaker);
+    const { ids, heights, buildings } = this.scene;
+    const from = speaker.y * N + speaker.x;
+    const level = new Float32Array(buildings.length);
+    const first = new Float32Array(buildings.length);
+    buildings.forEach((b, i) => {
+      const cells = this.windows[i]!;
+      let nearest = Infinity, nearCell = -1, at = Infinity;
+      const loud: number[] = [];
+      for (const c of cells) {
+        const d = metres(speaker, { x: c % N, y: Math.floor(c / N) });
+        if (d < nearest) { nearest = d; nearCell = c; }
+        if (arrival[c]! > 0) at = Math.min(at, arrival[c]!);
+        loud.push(c);
+      }
+      if (nearCell < 0) {
+        const c = toCell(this.frame, this.centres[i]!);
+        nearest = metres(speaker, c);
+        nearCell = inside(c) ? Math.floor(c.y) * N + Math.floor(c.x) : -1;
+      }
+      const roof = nearCell < 0 ? 25 : rooftopLoss(heights, ids, from, nearCell, SPEAKER_HEIGHT, earHeight(b.height), i + 1);
+      let street = 60, streetD = nearest;
+      if (loud.length) {
+        loud.sort((p, q) => energy[q]! - energy[p]!);
+        const c = loud[Math.floor(loud.length * 0.25)]!;
+        streetD = metres(speaker, { x: c % N, y: Math.floor(c / N) });
+        street = streetLoss(energy[c]!, streetD, openAir);
+      }
+      level[i] = Math.max(relativeLevel(streetD, street, Infinity), relativeLevel(nearest, Infinity, roof));
+      first[i] = Number.isFinite(at) ? at : nearest / SOUND_SPEED;
+    });
+    return { speaker, level, arrival: first };
+  }
+
+  awake(reading: Reading, size: SpeakerSize) {
+    let n = 0;
+    for (const l of reading.level) if (inRoom(l, size, 'open') >= SLEEP_LIMIT) n++;
+    return n;
+  }
+
+  /**
+   * Finds a kinder place to stand. One backwards run from the protected
+   * building scores every spot at once, because bass travels the same both
+   * ways. The best few are then run forwards, so the answer never just dumps
+   * the noise on somebody else.
+   */
+  async kinderSpot(solver: WaveSolver, now: Reading, protect: number, size: SpeakerSize, reach = 45): Promise<Suggestion | null> {
+    const cells = this.windows[protect]!;
+    if (!cells.length) return null;
+    const openAir = await this.calibrate(solver);
+    let near = cells[0]!;
+    let nearD = Infinity;
+    for (const c of cells) {
+      const d = metres(now.speaker, { x: c % N, y: Math.floor(c / N) });
+      if (d < nearD) { nearD = d; near = c; }
+    }
+    const window = { x: near % N, y: Math.floor(near / N) };
+    const { energy } = await this.run(solver, window);
+    const { ids, heights, buildings } = this.scene;
+    const ear = earHeight(buildings[protect]!.height);
+    const spots: { cell: Cell; level: number }[] = [];
+    const span = Math.floor(reach / CELL);
+    for (let dy = -span; dy <= span; dy += 4) {
+      for (let dx = -span; dx <= span; dx += 4) {
+        const cell = { x: now.speaker.x + dx, y: now.speaker.y + dy };
+        const i = cell.y * N + cell.x;
+        if (Math.hypot(dx, dy) > span || !inside(cell, 40) || !this.roomToStand(cell)) continue;
+        const d = metres(cell, window);
+        const roof = rooftopLoss(heights, ids, i, near, SPEAKER_HEIGHT, ear, protect + 1);
+        spots.push({ cell, level: relativeLevel(d, streetLoss(energy[i]!, d, openAir), roof) });
+      }
+    }
+    spots.sort((a, b) => a.level - b.level);
+    const shortlist: Cell[] = [];
+    for (const s of spots) {
+      if (shortlist.every((c) => metres(c, s.cell) > 8)) shortlist.push(s.cell);
+      if (shortlist.length === 12) break;
+    }
+    const awakeBefore = this.awake(now, size);
+    const options: Suggestion[] = [];
+    for (const cell of shortlist) {
+      const reading = await this.listen(solver, cell);
+      const quieter = now.level[protect]! - reading.level[protect]!;
+      if (quieter >= 2)
+        options.push({ reading, quieter, walkingAway: 0, moved: metres(cell, now.speaker), awakeBefore, awakeAfter: this.awake(reading, size) });
+    }
+    const best = choose(options);
+    if (best) {
+      const away = this.straightAway(now.speaker, window, best.moved);
+      if (away) best.walkingAway = now.level[protect]! - (await this.listen(solver, away)).level[protect]!;
+    }
+    return best;
+  }
+
+  private straightAway(from: Cell, threat: Cell, distance: number): Cell | null {
+    const d = Math.max(1, Math.hypot(from.x - threat.x, from.y - threat.y));
+    const k = distance / CELL / d;
+    const c = { x: from.x + (from.x - threat.x) * k, y: from.y + (from.y - threat.y) * k };
+    return inside(c, 10) ? nearestOpen(this.scene, c.x, c.y) : null;
+  }
+
+  /** At least six clear metres, so it is a street and not a gap between two houses. */
+  private roomToStand({ x, y }: Cell) {
+    for (let dy = -4; dy <= 4; dy++)
+      for (let dx = -4; dx <= 4; dx++) if (this.scene.ids[(y + dy) * N + x + dx]) return false;
+    return true;
+  }
+
+  private async run(solver: WaveSolver, source: Cell) {
+    solver.setWalls(this.scene.ids);
+    solver.reset(source);
+    await solver.advanceGently(Math.round(LISTEN_S / DT));
+    return solver.read();
+  }
+}
