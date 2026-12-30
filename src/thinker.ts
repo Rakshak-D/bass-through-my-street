@@ -43,13 +43,13 @@ export class Thinker {
     this.ready.catch(() => undefined);
   }
 
-  private async ask<T>(ask: 'load' | 'extend' | 'listen' | 'spot', args: unknown[], signal?: AbortSignal, tried?: (spot: Cell) => void): Promise<T> {
+  private async ask<T>(ask: 'load' | 'extend' | 'listen' | 'spot' | 'guess', args: unknown[], signal?: AbortSignal, tried?: (spot: Cell) => void): Promise<T> {
     await this.ready;
     if (signal?.aborted) throw new Stopped();
     if (this.here) {
       const stop = () => !!signal?.aborted;
       const extra = ask === 'listen' ? [stop] : ask === 'spot' ? [tried ?? (() => {}), stop] : [];
-      return (this.here[ask] as (...a: unknown[]) => Promise<unknown>).call(this.here, ...args, ...extra) as Promise<T>;
+      return (this.here[ask] as (...a: unknown[]) => unknown).call(this.here, ...args, ...extra) as Promise<T>;
     }
     const id = ++this.count;
     return new Promise<T>((ok, no) => {
@@ -62,7 +62,8 @@ export class Thinker {
   load(center: LngLat) { return this.ask<Laid>('load', [center]); }
   extend(id: number, added: Building[]) { return this.ask<Laid>('extend', [id, added]); }
   listen(id: number, cell: Cell, signal?: AbortSignal) { return this.ask<Reading>('listen', [id, cell], signal); }
-  spot(id: number, now: Reading, protect: number, size: SpeakerSize, trim: number, tried: (spot: Cell) => void, signal?: AbortSignal) {
-    return this.ask<Suggestion | null>('spot', [id, now, protect, size, trim], signal, tried);
+  guess(id: number, cell: Cell) { return this.ask<Reading>('guess', [id, cell]); }
+  spot(id: number, now: Reading, protect: number, size: SpeakerSize, trim: number, tries: number, enough: number, tried: (spot: Cell) => void, signal?: AbortSignal) {
+    return this.ask<Suggestion | null>('spot', [id, now, protect, size, trim, tries, enough], signal, tried);
   }
 }

@@ -6,7 +6,7 @@ import { relativeLevel, rooftopLoss, streetLoss } from '../src/sim/level';
 import { decode, tilesAround, type StreetData } from '../src/data/tiles';
 import { buildCity } from '../src/city/mesh';
 import { parseCoordinates } from '../src/data/places';
-import { homeGainDb } from '../src/audio';
+import { hearing } from '../src/sim/hearing';
 import { Street, choose } from '../src/sim/street';
 import { bandOf, inRoom } from '../src/sim/loudness';
 
@@ -96,7 +96,7 @@ describe('plain words', () => {
 
 describe('real map tiles', () => {
   const center: LngLat = [77.6412, 12.9719];
-  const data: StreetData = { center, buildings: [], neighbours: [], flat: [], green: [], water: [], roads: [], names: [], quiet: [] };
+  const data: StreetData = { center, buildings: [], neighbours: [], flat: [], green: [], water: [], roads: [], names: [], quiet: [], known: [] };
   for (const { x, y } of tilesAround(center, 1000)) decode(new Uint8Array(readFileSync(`public/tiles/${x}-${y}.bin`)), x, y, data);
   const far = (p: LngLat) => Math.max(Math.abs(p[0] - center[0]) * 111_320 * Math.cos((center[1] * Math.PI) / 180), Math.abs(p[1] - center[1]) * 110_574);
 
@@ -124,17 +124,29 @@ describe('real map tiles', () => {
 });
 
 describe('kinder spot', () => {
-  const o = (quieter: number, awakeAfter: number) => ({ quieter, awakeBefore: 40, awakeAfter });
+  const o = (quieter: number, awakeAfter: number, louder = 0) => ({ quieter, awakeBefore: 40, awakeAfter, louder });
   it('never trades one home for more kept awake elsewhere', () => {
     expect(choose([o(30, 55), o(9, 38), o(6, 20)])).toEqual(o(9, 38));
     expect(choose([o(30, 55)])).toBeNull();
   });
+  it('never parks the speaker outside somebody else instead', () => {
+    expect(choose([o(20, 30, 14), o(8, 35, 1)])).toEqual(o(8, 35, 1));
+    expect(choose([o(20, 30, 14)])).toBeNull();
+  });
 });
 
 describe('headphone volume', () => {
-  it('rises with loudness and always stays below the speaker', () => {
-    const v = [30, 45, 60, 75, 90, 120].map(homeGainDb);
-    expect(v.every((x, i) => i === 0 || x >= v[i - 1]!)).toBe(true);
-    expect(Math.max(...v)).toBeLessThanOrEqual(-9);
+  it('makes every home sound like its own place', () => {
+    const near = hearing('open', 74, -28, 25), far = hearing('open', 45, -57, 150), shut = hearing('closed', 66, -28, 25);
+    // Much quieter, much duller and with more of the street in it.
+    expect(near.gainDb - far.gainDb).toBeGreaterThan(20);
+    expect(far.duller[2]).toBeGreaterThan(near.duller[2] + 8);
+    expect(far.echo).toBeGreaterThan(near.echo * 1.5);
+    expect(shut.duller[2]).toBeGreaterThan(near.duller[2] + 8);
+    for (const h of [near, far, shut]) expect([...h.duller]).toEqual([...h.duller].sort((a, b) => a - b));
+  });
+  it('never gets loud enough to hurt', () => {
+    expect(hearing('open', 130, 0, 1).gainDb).toBeLessThanOrEqual(-3);
+    expect(hearing('open', 130, 0, 1).rattle).toBe(1);
   });
 });

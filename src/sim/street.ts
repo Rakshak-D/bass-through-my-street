@@ -7,6 +7,9 @@ import { DT, type WaveSolver } from './solver';
 /** Long enough for bass to cross the square and rattle around the lanes. */
 export const LISTEN_S = 1.5;
 
+/** A source against a wall gives the waves less energy than one in the open: 2.2 dB, measured. */
+const BY_THE_WALL = 1.66;
+
 export interface Reading {
   speaker: Cell;
   /** dB relative to one metre from the speaker, one per building. */
@@ -27,11 +30,13 @@ export interface Suggestion {
   moved: number;
   awakeBefore: number;
   awakeAfter: number;
+  /** How much louder the loudest home in the street gets, in dB. */
+  louder: number;
 }
 
-/** Quietest for this home, but only among spots that leave the neighbourhood no worse off. */
-export function choose<T extends Pick<Suggestion, 'quieter' | 'awakeBefore' | 'awakeAfter'>>(options: T[]): T | null {
-  const fair = options.filter((o) => o.awakeAfter <= o.awakeBefore);
+/** Quietest for this home, but only among spots that wake nobody new and do not land on one neighbour instead. */
+export function choose<T extends Pick<Suggestion, 'quieter' | 'awakeBefore' | 'awakeAfter' | 'louder'>>(options: T[]): T | null {
+  const fair = options.filter((o) => o.awakeAfter <= o.awakeBefore && o.louder <= 3);
   return fair.sort((a, b) => b.quieter - a.quieter)[0] ?? null;
 }
 
@@ -137,7 +142,9 @@ export class Street {
         streetD = metres(speaker, { x: c % N, y: Math.floor(c / N) });
         street = streetLoss(energy[c]!, streetD, openAir);
       }
-      level[i] = Math.max(relativeLevel(streetD, street, Infinity), relativeLevel(nearest, Infinity, roof));
+      // Two separate routes add up (ISO 9613-2, 7.4). In plain sight they are the same route, so it counts once.
+      const along = relativeLevel(streetD, street, Infinity), over = relativeLevel(nearest, Infinity, roof);
+      level[i] = roof > 0 ? 10 * Math.log10(10 ** (along / 10) + 10 ** (over / 10)) : Math.max(along, over);
       first[i] = Number.isFinite(at) ? at : nearest / SOUND_SPEED;
     });
     return { speaker, level, arrival: first };
@@ -151,10 +158,10 @@ export class Street {
     const arrival = new Float32Array(buildings.length);
     buildings.forEach((b, i) => {
       const c = this.middles[i]!;
-      const d = Math.max(2, metres(at, c) - 10);
+      const d = Math.max(2, metres(at, c) - 14);
       const to = inside(c) ? Math.floor(c.y) * N + Math.floor(c.x) : -1;
       const roof = to < 0 ? 18 : rooftopLoss(heights, ids, from, to, SPEAKER_HEIGHT, earHeight(b.height), i + 1, N, 7);
-      level[i] = relativeLevel(d, Math.min(roof, 2 + d * 0.03), Infinity);
+      level[i] = relativeLevel(d, Math.min(roof, d * 0.09 - 2), Infinity);
       arrival[i] = d / SOUND_SPEED;
     });
     return { speaker: { x: Math.round(at.x), y: Math.round(at.y) }, level, arrival, rough: true };
@@ -192,7 +199,7 @@ export class Street {
    * ways. The best few are then run forwards, so the answer never just dumps
    * the noise on somebody else.
    */
-  async kinderSpot(solver: WaveSolver, now: Reading, protect: number, size: SpeakerSize, onTry: (spot: Cell) => void = () => {}, reach = 45, stop?: () => boolean, trim = 0): Promise<Suggestion | null> {
+  async kinderSpot(solver: WaveSolver, now: Reading, protect: number, size: SpeakerSize, onTry: (spot: Cell) => void = () => {}, reach = 45, stop?: () => boolean, trim = 0, tries = 12, enough = -Infinity): Promise<Suggestion | null> {
     const cells = this.windows[protect]!;
     if (!cells.length) return null;
     const openAir = await this.calibrate(solver, stop);
@@ -208,21 +215,30 @@ export class Street {
     const ear = earHeight(buildings[protect]!.height);
     const spots: { cell: Cell; level: number }[] = [];
     const span = Math.floor(reach / CELL);
+    // Stay about as far from every wall as the speaker is now, or the noise only moves next door.
+    let gap = 99;
+    for (const w of this.windows) for (const c of w) gap = Math.min(gap, metres(now.speaker, { x: c % N, y: Math.floor(c / N) }));
+    const room = Math.max(4, Math.min(14, Math.round((0.7 * gap) / CELL)));
+    const loudest = now.level.reduce((a, b) => Math.max(a, b), -Infinity);
     for (let dy = -span; dy <= span; dy += 4) {
       for (let dx = -span; dx <= span; dx += 4) {
         const cell = { x: now.speaker.x + dx, y: now.speaker.y + dy };
         const i = cell.y * N + cell.x;
-        if (Math.hypot(dx, dy) > span || !inside(cell, 40) || !this.roomToStand(cell)) continue;
+        if (Math.hypot(dx, dy) > span || !inside(cell, 40) || !this.roomToStand(cell, room)) continue;
         const d = metres(cell, window);
         const roof = rooftopLoss(heights, ids, i, near, SPEAKER_HEIGHT, ear, protect + 1);
-        spots.push({ cell, level: relativeLevel(d, streetLoss(energy[i]!, d, openAir), roof) });
+        spots.push({ cell, level: relativeLevel(d, streetLoss(energy[i]! * BY_THE_WALL, d, openAir), roof) });
       }
     }
     spots.sort((a, b) => a.level - b.level);
     const shortlist: Cell[] = [];
+    // A quick guess throws out spots that would obviously land on somebody else, before any wave is run.
+    const rough = this.guess(now.speaker), top = (l: Float32Array) => l.reduce((a, b) => Math.max(a, b), -Infinity);
+    const roughTop = top(rough.level), roughAwake = this.awake(rough, size, trim);
+    const hopeful = (cell: Cell) => { const g = this.guess(cell); return top(g.level) <= roughTop + 4 && this.awake(g, size, trim) <= roughAwake * 1.12 + 3; };
     for (const s of spots) {
-      if (shortlist.every((c) => metres(c, s.cell) > 8)) shortlist.push(s.cell);
-      if (shortlist.length === 12) break;
+      if (shortlist.every((c) => metres(c, s.cell) > 8) && hopeful(s.cell)) shortlist.push(s.cell);
+      if (shortlist.length === tries) break;
     }
     const awakeBefore = this.awake(now, size, trim);
     const options: Suggestion[] = [];
@@ -230,20 +246,22 @@ export class Street {
     for (const [tried, cell] of shortlist.entries()) {
       // The list is best first, so a slow phone can stop early with a good answer.
       const spent = performance.now() - began;
-      if (tried >= 3 && (spent > 12_000 || (spent > 4000 && choose(options)))) break;
+      if (tried >= 3 && (spent > 5000 || (spent > 2500 && choose(options)))) break;
       onTry(cell);
       const reading = await this.listen(solver, cell, stop);
       const quieter = now.level[protect]! - reading.level[protect]!;
       if (quieter >= 2)
-        options.push({ reading, quieter, moved: metres(cell, now.speaker), awakeBefore, awakeAfter: this.awake(reading, size, trim) });
+        options.push({ reading, quieter, moved: metres(cell, now.speaker), awakeBefore, awakeAfter: this.awake(reading, size, trim), louder: reading.level.reduce((a, b) => Math.max(a, b), -Infinity) - loudest });
+      // Quiet enough to sleep and fair to the neighbours: no need to look further.
+      if (reading.level[protect]! < enough && choose(options)) break;
     }
     return choose(options);
   }
 
   /** At least six clear metres, so it is a street and not a gap between two houses. */
-  private roomToStand({ x, y }: Cell) {
-    for (let dy = -4; dy <= 4; dy++)
-      for (let dx = -4; dx <= 4; dx++) if (this.scene.ids[(y + dy) * N + x + dx]) return false;
+  private roomToStand({ x, y }: Cell, room: number) {
+    for (let dy = -room; dy <= room; dy++)
+      for (let dx = -room; dx <= room; dx++) if (this.scene.ids[(y + dy) * N + x + dx]) return false;
     return true;
   }
 

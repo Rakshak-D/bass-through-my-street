@@ -53,6 +53,8 @@ export class Pin {
     let grip: { dx: number; dy: number; x: number; y: number; moving: boolean } | null = null;
     // The map listens for these older events. A held pin must not pan it as well.
     for (const type of ['mousedown', 'touchstart'] as const) this.el.addEventListener(type, (e) => e.stopPropagation(), { passive: true });
+    // The same tap must not also open the home behind the speaker.
+    this.el.addEventListener('click', (e) => e.stopPropagation());
     this.el.addEventListener('pointerdown', (e) => {
       const p = this.map.project(this.at);
       grip = { dx: e.clientX - p.x, dy: e.clientY - p.y, x: e.clientX, y: e.clientY, moving: false };

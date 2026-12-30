@@ -1,3 +1,5 @@
+import { screen } from './screen';
+import type { Solid } from './city/layer';
 import type { Art, Sprite } from './city/sprites';
 import type { PlaceKind } from './data/tiles';
 import type { LngLat } from './sim/geo';
@@ -23,14 +25,18 @@ export class Cast {
   nudge: LngLat | null = null;
   bed: { at: LngLat; mood: Art } | null = null;
   quiet: { at: LngLat; kind: PlaceKind }[] = [];
+  /** The hall the speaker was sent to. */
+  hall: LngLat | null = null;
   /** Signs over hospitals and schools. The opening goes without. */
   signs = true;
   private grown = 1;
-  private began = { kick: -9, drop: -9, ghost: -9, bed: -9 };
+  private began = { cheer: -9, kick: -9, drop: -9, ghost: -9, bed: -9 };
   private last = 0;
   private roll = 0;
+  private act = { up: 0, sx: 1, sy: 1 };
+  private yaw: number | null = null;
 
-  play(what: 'kick' | 'drop' | 'ghost' | 'bed') {
+  play(what: 'cheer' | 'kick' | 'drop' | 'ghost' | 'bed') {
     this.began[what] = performance.now() / 1000;
   }
 
@@ -39,9 +45,9 @@ export class Cast {
     const dt = Math.min(0.05, now - this.last);
     this.last = now;
     const since = (k: keyof typeof this.began) => (this.still ? 9 : now - this.began[k]);
-    const out: Sprite[] = (this.signs ? this.quiet : []).map((q) => ({ art: q.kind, ...place(q.at), z: 3 }));
+    const out: Sprite[] = (this.signs ? this.quiet : []).map((q) => ({ art: q.kind, ...place(q.at), z: 3, scale: 0.8, alpha: 0.88 }));
 
-    if (this.ghost) out.push({ art: 'box', ...place(this.ghost), ay: -1, alpha: 0.62, dy: 24 * (1 - ease(clamp(since('ghost') / 0.22))), scale: 0.85 });
+    if (this.hall) out.push({ art: 'hall', ...place(this.hall), z: 12 });
     if (this.nudge) {
       const p = place(this.nudge), t = this.still ? 0.5 : (now % 1.5) / 1.5;
       out.push({ art: 'ring', ...p, z: 5, scale: 0.35 + t * 0.95, alpha: 1 - t }, { art: 'hand', ...p, z: 5, ax: -0.1, ay: 0.7, dx: 4, dy: -4 * Math.sin(t * Math.PI * 2) });
@@ -62,15 +68,12 @@ export class Cast {
         sx += wobble * 0.26; sy -= wobble * 0.32;
       }
       if (this.rolling && !this.still) up += Math.abs(Math.sin((this.roll += dt * 13))) * 6;
-      const s = this.grown, turn = this.lean;
-      const twin = this.size === 'wedding';
-      out.push({ art: 'shade', ...p, scale: s * (twin ? 1.7 : 1) * (1 - Math.min(0.6, up / 300)), alpha: 1 - Math.min(0.7, up / 260), dy: 2 });
-      for (const side of twin ? [-20, 21] : [0]) {
-        const shared = { ...p, scale: s, turn, dx: side * s * sx, dy: up };
-        out.push({ art: 'box', ...shared, ay: -1, sx, sy });
-        // The cone sits 25 px up and 3 px left of the foot, and leans with the box.
-        const [cx, cy] = [-3 * s * sx, 25 * s * sy], cone = 1 + this.bass * 0.3;
-        out.push({ art: 'cone', ...shared, dx: shared.dx + cx * Math.cos(turn) + cy * Math.sin(turn), dy: up + cy * Math.cos(turn) - cx * Math.sin(turn), sx: cone, sy: cone });
+      this.act = { up, sx, sy };
+      const cheer = since('cheer');
+      if (cheer < 2.2) for (let i = 0; i < 44; i++) {
+        // Paper from a party popper: a quick burst, then it flutters down.
+        const a = i * 2.4, v = 130 + ((i * 37) % 150), slow = 1 - Math.exp(-cheer * 2.6);
+        out.push({ art: (['bit', 'bit2', 'bit3'] as const)[i % 3]!, ...p, dx: Math.cos(a) * v * slow, dy: 60 + (60 + Math.abs(Math.sin(a)) * v * 1.2) * slow - 70 * cheer * cheer, turn: cheer * (4 + (i % 5)), sx: Math.cos(cheer * (7 + (i % 4)) + i), alpha: clamp((2.2 - cheer) * 2) });
       }
       if (this.coach) {
         const t = this.still ? 0.7 : (now % 2.4) / 2.4;
@@ -82,6 +85,20 @@ export class Cast {
       const t = ease(clamp(since('bed') / 0.4));
       const shiver = this.bed.mood === 'shake' && !this.still ? Math.sin(now * 38) * this.bass * 4 : 0;
       out.push({ art: this.bed.mood, ...place(this.bed.at), ay: -0.9, z: 4, scale: 0.4 + t * 0.55 + this.bass * 0.04, dx: shiver });
+    }
+    return out;
+  }
+
+  /** The speaker and the spots being tried, as solid things. It keeps one shoulder turned towards the camera. */
+  solids(place: (p: LngLat) => { x: number; y: number }, bearing: number): Solid[] {
+    const out: Solid[] = [], want = -Math.PI / 2 - (bearing * Math.PI) / 180 + 0.5;
+    this.yaw = this.yaw === null || this.still ? want : this.yaw + Math.atan2(Math.sin(want - this.yaw), Math.cos(want - this.yaw)) * 0.12;
+    const stack = this.size === 'wedding', { up, sx, sy } = this.act;
+    const body = { kind: stack ? ('stack' as const) : ('speaker' as const), tall: (stack ? 62 : 68) * this.grown * (screen.w < 860 ? 0.82 : 1), least: stack ? 5 : 2.6 * this.grown, yaw: this.yaw };
+    if (this.speaker) out.push({ ...body, ...place(this.speaker), lift: up, wide: sx, high: sy, roll: this.lean, cone: this.bass, alpha: 1 });
+    if (this.ghost) {
+      const t = this.still ? 1 : ease(clamp((performance.now() / 1000 - this.began.ghost) / 0.22));
+      out.push({ ...body, ...place(this.ghost), lift: 24 * (1 - t), wide: 0.85, high: 0.85, roll: 0, cone: 0, alpha: 0.6 });
     }
     return out;
   }

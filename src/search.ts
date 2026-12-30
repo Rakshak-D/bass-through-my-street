@@ -1,5 +1,5 @@
 import { findPlaces, fold, warmPlaces } from './data/gazetteer';
-import { DEMOS, askNominatim, askPhoton, parseCoordinates, type Found } from './data/places';
+import { DEMOS, askHalls, askNominatim, askPhoton, parseCoordinates, type Found } from './data/places';
 import { Recent } from './sim/engine';
 import { metres, type LngLat } from './sim/geo';
 
@@ -8,6 +8,8 @@ const ICON: Record<NonNullable<Found['kind']>, string> = {
   area: '<path d="M12 21s7-6.200 7-11.500A7 7 0 0 0 5 9.500C5 14.800 12 21 12 21Z"/><circle cx="12" cy="9.500" r="2.500"/>',
   road: '<path d="M7 21 10 3M17 21 14 3M12 5v2M12 11v2M12 17v2"/>',
   past: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  hall: '<path d="M3 21V11l9-7 9 7v10M9 21v-6a3 3 0 0 1 6 0v6M12 4V2"/>',
+  home: '<path d="M3 18v-6h18v6M3 15h18M5 12V8a2 2 0 0 1 2-2h4v6"/>',
   more: '<circle cx="10.500" cy="10.500" r="6.500"/><path d="m15.500 15.500 5 5"/>',
 };
 const KEPT = 'streets-visited';
@@ -24,10 +26,12 @@ export class Search {
   private warm = 0;
   private troubled = 0;
   private turn = 0;
+  /** Looking for somebody's bed instead of a street to visit. */
+  private bed = false;
 
   constructor(
     form: HTMLFormElement, private box: HTMLInputElement, private list: HTMLElement,
-    private world: { near(): LngLat; roads(): { text: string; line: LngLat[] }[]; go(f: Found): void; warm(at: LngLat): void },
+    private world: { near(): LngLat; roads(): { text: string; line: LngLat[] }[]; known(): { name: string; at: LngLat; hall: boolean }[]; go(f: Found): void; sleeper(f: Found): void; warm(at: LngLat): void },
   ) {
     box.addEventListener('focus', () => { warmPlaces(); void this.type(); });
     box.addEventListener('input', () => void this.type());
@@ -42,13 +46,32 @@ export class Search {
       e.preventDefault();
       // Quicker on Enter than the first list was to load? Wait for it.
       if (this.about !== box.value.trim()) await this.type();
+      // Still an answer to older words: a newer look is on its way.
+      if (this.about !== box.value.trim()) return;
       const pick = this.items[Math.max(0, this.chosen)];
       if (pick) this.pick(pick);
       else if (box.value.trim()) void this.askEveryone();
       else box.focus();
     });
-    document.addEventListener('pointerdown', (e) => { if (!(e.target as Element).closest('.sign')) this.close(); });
+    document.addEventListener('pointerdown', (e) => { if (!(e.target as Element).closest('.sign')) { this.close(); if (!box.value) this.street(); } });
   }
+
+  /** "Whose sleep matters?": the same box, now asking for a home. */
+  forHome() {
+    this.bed = true;
+    this.box.form!.classList.add('bed');
+    this.box.placeholder = 'Their street or landmark';
+    this.box.value = '';
+    this.box.focus();
+    void this.type();
+  }
+  /** Back to asking for streets. */
+  street() {
+    this.bed = false;
+    this.box.form!.classList.remove('bed');
+    this.box.placeholder = 'Find your street';
+  }
+  get wantsHome() { return this.bed; }
 
   private close() {
     this.turn++;
@@ -62,7 +85,8 @@ export class Search {
     const text = this.box.value.trim(), mine = ++this.turn;
     this.online?.abort();
     clearTimeout(this.timer);
-    if (!text) return this.show([...past(), ...DEMOS.map((d) => ({ title: d.name.split(', ')[0]!, detail: d.name.split(', ')[1] ?? 'Karnataka', at: d.center, kind: 'area' as const }))].slice(0, 6));
+    if (!text && this.bed) return this.note('Type it here, or just press their building.');
+    if (!text) return this.showStart([...past(), ...DEMOS.map((d) => ({ title: d.name.split(', ')[0]!, detail: d.name.split(', ')[1] ?? 'Karnataka', at: d.center, kind: 'area' as const }))].slice(0, 6));
     const typed = parseCoordinates(text);
     if (typed) return this.show([{ title: 'This exact spot', detail: `${typed[1]}, ${typed[0]}`, at: typed, kind: 'area' }]);
     const near = this.world.near();
@@ -71,8 +95,8 @@ export class Search {
     const own = merge(this.roads(text), places);
     const cached = this.asked.get(fold(text));
     this.show(cached ? merge(own, cached) : own, text);
-    if (cached || text.length < 3 || performance.now() < this.troubled) return;
-    // Streets and landmarks come from Photon, which welcomes searching while you type.
+    if (cached || text.length < 4 || performance.now() < this.troubled) return;
+    // Streets and landmarks come from Photon, a shared free service: asked late, seldom, and never twice for the same words.
     this.timer = window.setTimeout(async () => {
       const job = (this.online = new AbortController());
       const late = setTimeout(() => job.abort('late'), 3500);
@@ -84,19 +108,51 @@ export class Search {
         // Slow or down: leave it alone for a while. The built-in list still works.
         if (!job.signal.aborted || job.signal.reason === 'late') this.troubled = performance.now() + 45_000;
       } finally { clearTimeout(late); }
-    }, 240);
+    }, 350);
   }
 
-  /** Streets already drawn on screen need no server at all. */
+  /** Before anything is typed: somewhere to begin, and the halls around here. */
+  private showStart(items: Found[]) {
+    this.show(items);
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'more';
+    b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON.hall}</svg><span class="who"><strong>Wedding halls near here</strong></span>`;
+    b.addEventListener('click', () => void this.halls());
+    this.list.prepend(b);
+  }
+
+  private async halls() {
+    const mine = ++this.turn, near = this.world.near(), key = `halls ${near.map((v) => v.toFixed(3)).join()}`;
+    this.note('Looking for halls…');
+    const found = this.asked.get(key) ?? (await askHalls(near, AbortSignal.timeout(6000)).catch(() => null));
+    if (mine !== this.turn) return;
+    if (found?.length) { this.asked.set(key, found); this.show(found, '', false); }
+    else this.note(found ? 'No hall is mapped near here.' : 'The hall search is not answering. Try again in a moment.');
+  }
+
+  /** Streets and places already drawn on screen need no server at all. */
   private roads(text: string): Found[] {
-    const q = fold(text), out: Found[] = [], seen = new Set<string>();
+    const q = fold(text), out: Found[] = [], best = new Map<string, { name: string; at: LngLat; far: number }>();
     if (q.length < 2) return out;
+    const here = flat(this.world.near());
+    // A name like 1st Cross Road comes up all over town. The nearest stretch is the one they mean.
     for (const { text: name, line } of this.world.roads()) {
+      const f = fold(name);
+      if (!(f.startsWith(q) || f.includes(` ${q}`))) continue;
+      for (const at of line) {
+        const far = metres(here, flat(at));
+        if (far < (best.get(f)?.far ?? Infinity)) best.set(f, { name, at, far });
+      }
+    }
+    const seen = new Set(best.keys());
+    for (const { name, at } of [...best.values()].sort((a, b) => a.far - b.far).slice(0, 2)) out.push({ title: name, detail: 'On this map', at, kind: 'road' });
+    for (const { name, at, hall } of this.world.known()) {
       const f = fold(name);
       if (seen.has(f) || !(f.startsWith(q) || f.includes(` ${q}`))) continue;
       seen.add(f);
-      out.push({ title: name, detail: 'On this map', at: line[line.length >> 1]!, kind: 'road' });
-      if (out.length === 2) break;
+      out.push({ title: name, detail: 'On this map', at, kind: hall ? 'hall' : 'area' });
+      if (out.length === 4) break;
     }
     return out;
   }
@@ -163,13 +219,14 @@ export class Search {
     this.box.setAttribute('aria-activedescendant', `found-${i}`);
     // Start laying the street while they are still deciding.
     clearTimeout(this.warm);
-    this.warm = window.setTimeout(() => this.world.warm(this.items[i]!.at), 160);
+    this.warm = window.setTimeout(() => { const f = this.items[i]; if (f && !this.bed) this.world.warm(f.at); }, 160);
   }
 
   private pick(f: Found) {
     this.close();
     this.box.value = '';
     this.box.blur();
+    if (this.bed) { this.street(); return this.world.sleeper(f); }
     try { localStorage.setItem(KEPT, JSON.stringify([{ ...f, kind: 'past' }, ...past().filter((p) => p.title !== f.title)].slice(0, 3))); } catch { /* private window */ }
     this.world.go(f);
   }

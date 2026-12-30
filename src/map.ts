@@ -5,6 +5,9 @@ import type { LngLat } from './sim/geo';
 
 setWorkerUrl(workerUrl);
 
+/** As sharp as is worth paying for. */
+export const SHARPEST = Math.min(devicePixelRatio, devicePixelRatio >= 2 ? 1.75 : 2);
+
 /** MapLibre is only the camera and the fingers here. The city layer draws everything. */
 export function createMap(center: LngLat) {
   const dense = devicePixelRatio >= 2;
@@ -18,7 +21,7 @@ export function createMap(center: LngLat) {
     },
     keyboard: false,
     fadeDuration: 0,
-    pixelRatio: Math.min(devicePixelRatio, dense ? 1.75 : 2),
+    pixelRatio: SHARPEST,
     attributionControl: { compact: true, customAttribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> © <a href="https://openmaptiles.org">OpenMapTiles</a> <a href="https://openfreemap.org">OpenFreeMap</a>' },
     canvasContextAttributes: { antialias: !dense, powerPreference: 'high-performance' },
   });

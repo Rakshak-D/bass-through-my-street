@@ -6,6 +6,8 @@ import type { Scene } from '../sim/raster';
 import { WaveSolver } from '../sim/solver';
 import { GROUND_STRIDE, HOME_STRIDE, ZZZ_STRIDE, streetSigns, type Mesh } from './mesh';
 import * as S from './shaders';
+import { INSTANCE, KINDS, SOLID_STRIDE, solidMesh, type Kind } from './solids';
+import { Traffic } from './traffic';
 import { SPRITE_STRIDE, spriteMesh, spriteSheet, type Sprite } from './sprites';
 
 type M4 = Float64Array;
@@ -22,9 +24,13 @@ function multiply(a: ArrayLike<number>, b: ArrayLike<number>): M4 {
   return o;
 }
 
+/** Something solid to draw this frame. Its height is in screen pixels, or metres if that is bigger. */
+export interface Solid { kind: Kind; x: number; y: number; lift: number; tall: number; least: number; wide: number; high: number; yaw: number; roll: number; cone: number; alpha: number }
+const MANY = 72;
+
 interface Part { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; count: number }
 
-/** Draws the whole neighbourhood in six draw calls, straight into the map. */
+/** Draws the whole neighbourhood in a handful of draw calls, straight into the map. */
 export class CityLayer implements CustomLayerInterface {
   readonly id = 'city';
   readonly type = 'custom' as const;
@@ -34,13 +40,18 @@ export class CityLayer implements CustomLayerInterface {
   onTick: (dt: number) => boolean = () => false;
   /** Who stands on the street in this picture. */
   onStage: () => Sprite[] = () => [];
+  /** The speaker and its ghost. */
+  solids: () => Solid[] = () => [];
+  readonly traffic = new Traffic();
+  /** How hard the bass hits right now, and how far it sets off car alarms. */
+  bass = 0;
+  alarm = 0;
   pick = -1;
   hover = -1;
   /** Speaker strength minus an open window, in dB. */
   add = 0;
   blend = 1;
   rise = 1;
-  fade = 1;
   still = false;
   detail = true;
   /** 0 lies the waves flat on the street, 1 stands them up. */
@@ -51,7 +62,7 @@ export class CityLayer implements CustomLayerInterface {
   patch = { x: 0, y: 0 };
   private map!: StreetMap;
   private gl!: WebGL2RenderingContext;
-  private programs = new Map<string, { p: WebGLProgram; at: Map<string, WebGLUniformLocation | null> }>();
+  private programs = new Map<string, { p: WebGLProgram; at: Map<string, WebGLUniformLocation | null>; checked: boolean }>();
   private parts: { homes?: Part; ground?: Part; zzz?: Part; signs?: Part; sprites?: Part } = {};
   private center: LngLat = [0, 0];
   /** Remembered, because asking the page for its size every frame forces a layout. */
@@ -61,6 +72,10 @@ export class CityLayer implements CustomLayerInterface {
   private faces!: WebGLTexture;
   private sheet!: WebGLTexture;
   private empty!: WebGLVertexArrayObject;
+  private fleet!: { buffer: WebGLBuffer; data: Float32Array; kinds: { vao: WebGLVertexArrayObject; shadow: WebGLVertexArrayObject; from: number; count: number; now: number }[] };
+  private watching = false;
+  private view32 = new Float32Array(16);
+  private quick = 0;
   private values = new Float32Array(MAX_HOMES * 4);
   private dirty = false;
   private model: M4 | null = null;
@@ -78,10 +93,13 @@ export class CityLayer implements CustomLayerInterface {
     this.gl = gl;
     const measure = () => { this.screen = [map.getCanvas().clientWidth, map.getCanvas().clientHeight]; };
     measure();
-    map.on('resize', measure);
+    if (!this.watching) map.on('resize', measure);
+    this.watching = true;
     try {
+      this.prepare();
       this.waves = new WaveSolver(gl, true);
       this.empty = gl.createVertexArray()!;
+      this.fleet = this.garage();
       this.homes = this.texture(gl.NEAREST);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 256, ROWS, 0, gl.RGBA, gl.FLOAT, null);
       this.signs = this.texture(gl.LINEAR);
@@ -94,6 +112,30 @@ export class CityLayer implements CustomLayerInterface {
     } catch (e) {
       this.failed(e);
     }
+  }
+
+  /** Hands every shader to the graphics driver at once, without waiting, so the first picture does not. */
+  private prepare() {
+    const { gl } = this;
+    const all: [string, string, string][] = [['base', S.FLAT_VS, S.BASE_FS], ['ground', S.GROUND_VS, S.GROUND_FS], ['signs', S.SIGNS_VS, S.SIGNS_FS], ['beam', S.BEAM_VS, S.BEAM_FS], ['waves', S.FLAT_VS, S.WAVES_FS], ['homes', S.HOMES_VS, S.HOMES_FS], ['solid', S.SOLID_VS, S.SOLID_FS], ['swell', S.SWELL_VS, S.SWELL_FS], ['zzz', S.ZZZ_VS, S.ZZZ_FS], ['sprites', S.SPRITES_VS, S.SPRITES_FS]];
+    for (const [name, vs, fs] of all) {
+      const p = gl.createProgram()!;
+      for (const [type, source] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]] as const) {
+        const s = gl.createShader(type)!;
+        gl.shaderSource(s, source);
+        gl.compileShader(s);
+        gl.attachShader(p, s);
+      }
+      gl.linkProgram(p);
+      this.programs.set(name, { p, at: new Map(), checked: false });
+    }
+  }
+
+  /** The graphics card dropped everything it was given. Nothing kept here is worth holding on to. */
+  forget() {
+    this.programs.clear();
+    this.parts = {};
+    this.model = null;
   }
 
   setStreet(data: StreetData, mesh: { homes: Mesh; ground: Mesh; zzz: Mesh }, scene: Scene) {
@@ -109,6 +151,12 @@ export class CityLayer implements CustomLayerInterface {
     this.set('homes', mesh.homes, HOME_STRIDE, [3, 3, 3]);
     this.set('ground', mesh.ground, GROUND_STRIDE, [3, 4]);
     this.set('zzz', mesh.zzz, ZZZ_STRIDE, [3, 2]);
+    const half = N / 2;
+    this.traffic.still = this.still;
+    this.traffic.lay(data.roads, data.center, this.place, (x, y) => {
+      const cx = Math.floor(x / CELL + half), cy = Math.floor(half - y / CELL);
+      return cx < 0 || cy < 0 || cx >= N || cy >= N || scene.ids[cy * N + cx] === 0;
+    }, this.screen[0] < 860 ? 34 : 64);
     this.paintSigns(data);
     this.values.fill(-200);
     for (let i = 0; i < MAX_HOMES; i++) this.values[i * 4 + 2] = this.values[i * 4 + 3] = 1e6;
@@ -175,6 +223,7 @@ export class CityLayer implements CustomLayerInterface {
     this.blend = Math.min(1, this.blend + dt * 4);
     if (this.still) this.blend = 1;
     const more = this.onTick(dt);
+    this.quick = dt;
     if (this.dirty) {
       this.dirty = false;
       this.bind(0, this.homes);
@@ -188,6 +237,7 @@ export class CityLayer implements CustomLayerInterface {
     const { homes, ground, zzz, signs } = this.parts;
     if (!this.model || !homes || !ground) return;
     this.view = multiply(input.defaultProjectionData.mainMatrix as unknown as ArrayLike<number>, this.model);
+    this.view32.set(this.view);
     gl.disable(gl.STENCIL_TEST);
     gl.disable(gl.CULL_FACE);
     gl.disable(gl.DEPTH_TEST);
@@ -195,23 +245,26 @@ export class CityLayer implements CustomLayerInterface {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
-    this.use('base', S.FLAT_VS, S.BASE_FS);
-    gl.uniform1f(this.at('base', 'uHalf'), 1000);
+    this.use('base');
+    gl.uniform1f(this.at('base', 'uHalf'), this.relief > 0.02 ? 5000 : 1000);
     gl.bindVertexArray(this.empty);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-    this.use('ground', S.GROUND_VS, S.GROUND_FS);
+    this.use('ground');
     this.draw(ground);
 
     if (signs) {
-      this.use('signs', S.SIGNS_VS, S.SIGNS_FS);
+      this.use('signs');
       const b = (this.map.getBearing() * Math.PI) / 180;
       gl.uniform2f(this.at('signs', 'uRight'), Math.cos(b), -Math.sin(b));
       this.sample('signs', 'uSigns', 0, this.signs);
       this.draw(signs);
     }
 
-    this.use('waves', S.FLAT_VS, S.WAVES_FS);
+    this.stage();
+    this.shadows();
+
+    this.use('waves');
     gl.uniform1f(this.at('waves', 'uHalf'), S.HALF);
     gl.uniform1f(this.at('waves', 'uGlow'), 1 - this.relief * 0.45);
     this.sample('waves', 'uPicture', 0, this.waves.picture);
@@ -225,17 +278,19 @@ export class CityLayer implements CustomLayerInterface {
     gl.clearDepth(1);
     gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.disable(gl.BLEND);
-    this.use('homes', S.HOMES_VS, S.HOMES_FS);
+    this.use('homes');
     this.homeUniforms('homes');
     gl.uniform1f(this.at('homes', 'uPick'), this.pick);
     gl.uniform1f(this.at('homes', 'uHover'), this.hover);
     gl.uniform1f(this.at('homes', 'uRise'), this.rise);
     this.draw(homes);
+    this.drawSolids();
 
     if (this.relief > 0.02) {
       gl.enable(gl.BLEND);
-      gl.depthMask(false);
-      this.use('swell', S.SWELL_VS, S.SWELL_FS);
+      // Near crests hide far ones, or the waves look like broken glass.
+      gl.depthMask(true);
+      this.use('swell');
       this.sample('swell', 'uPicture', 0, this.waves.picture);
       this.sample('swell', 'uState', 1, this.waves.water);
       gl.uniform1f(this.at('swell', 'uRelief'), this.relief);
@@ -251,7 +306,7 @@ export class CityLayer implements CustomLayerInterface {
     if (zzz) {
       gl.enable(gl.BLEND);
       gl.depthMask(false);
-      this.use('zzz', S.ZZZ_VS, S.ZZZ_FS);
+      this.use('zzz');
       this.homeUniforms('zzz');
       this.sample('zzz', 'uFaces', 1, this.faces);
       // Turns metres at a given depth into pixels.
@@ -266,12 +321,107 @@ export class CityLayer implements CustomLayerInterface {
       gl.disable(gl.DEPTH_TEST);
       gl.enable(gl.BLEND);
       this.set('sprites', { vertices: spriteMesh(stage), count: stage.length * 6 }, SPRITE_STRIDE, [3, 2, 3], gl.DYNAMIC_DRAW);
-      this.use('sprites', S.SPRITES_VS, S.SPRITES_FS);
+      this.use('sprites');
       gl.uniform2f(this.at('sprites', 'uScreen'), ...this.screen);
       this.sample('sprites', 'uSheet', 0, this.sheet);
       this.draw(this.parts.sprites!);
     }
     gl.bindVertexArray(null);
+  }
+
+  /** One vertex array per kind over a shared instance buffer, so nothing is rebound while drawing. */
+  private garage() {
+    const { gl } = this, { vertices, parts } = solidMesh();
+    const mesh = gl.createBuffer()!, buffer = gl.createBuffer()!, data = new Float32Array(KINDS.length * MANY * INSTANCE);
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh);
+    gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, data.byteLength, gl.DYNAMIC_DRAW);
+    const each = (k: number, solid: boolean) => {
+      const vao = gl.createVertexArray()!;
+      gl.bindVertexArray(vao);
+      if (solid) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, mesh);
+        let at = 0;
+        [3, 3, 1].forEach((size, i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, size, gl.FLOAT, false, SOLID_STRIDE * 4, at * 4); at += size; });
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      for (let i = 0; i < 3; i++) {
+        gl.enableVertexAttribArray(3 + i);
+        gl.vertexAttribPointer(3 + i, 4, gl.FLOAT, false, INSTANCE * 4, (k * MANY * INSTANCE + i * 4) * 4);
+        gl.vertexAttribDivisor(3 + i, 1);
+      }
+      return vao;
+    };
+    const kinds = parts.map((p, k) => ({ vao: each(k, true), shadow: each(k, false), ...p, now: 0 }));
+    gl.bindVertexArray(null);
+    return { buffer, data, kinds };
+  }
+
+  private put = (kind: Kind, x: number, y: number, z: number, yaw: number, wide: number, high: number, seed: number, roll: number, lamps: number, cone: number, alpha: number, beam: number) => {
+    const k = KINDS.indexOf(kind), row = this.fleet.kinds[k]!;
+    if (row.now >= MANY) return;
+    const d = this.fleet.data, i = (k * MANY + row.now++) * INSTANCE;
+    d[i] = x; d[i + 1] = y; d[i + 2] = z; d[i + 3] = yaw; d[i + 4] = wide; d[i + 5] = high; d[i + 6] = seed; d[i + 7] = roll; d[i + 8] = lamps; d[i + 9] = cone; d[i + 10] = alpha; d[i + 11] = beam;
+  };
+
+  /** Moves the traffic on and gathers everything solid into the instance buffer. */
+  private stage() {
+    const { gl, fleet, view: v } = this;
+    for (const row of fleet.kinds) row.now = 0;
+    const pixel = Math.hypot(v[1]!, v[5]!, v[9]!) * this.screen[1] * 0.5;
+    const solids = this.solids();
+    for (const s of solids) {
+      // Pixels to metres at the depth where it stands.
+      const metre = Math.max(1, v[3]! * s.x + v[7]! * s.y + v[15]!) / pixel;
+      const size = Math.max(s.least, s.tall * metre);
+      this.put(s.kind, s.x, s.y, s.lift * metre, s.yaw, size * s.wide, size * s.high, 0, s.roll, 0, s.cone, s.alpha, 0);
+    }
+    // Seen from high up, traffic is drawn a little larger than life so it still reads as traffic.
+    const centre = Math.max(1, v[15]!) / pixel, swell = Math.min(1.7, Math.max(1.05, centre * 2.3));
+    const you = solids[0] ? { x: solids[0].x, y: solids[0].y } : null;
+    const bounce = this.bass > 0.3 ? this.bass : 0;
+    this.traffic.drive(this.quick, this.clock, you, (far) => bounce * Math.max(0, 1 - far / (this.alarm * 1.5 + 1)), this.alarm, (kind, x, y, z, yaw, size, seed, lamps, beam) => this.put(kind, x, y, z, yaw, size * swell, size * swell, seed, 0, lamps, 0, 1, beam));
+    this.quick = 0;
+    gl.bindBuffer(gl.ARRAY_BUFFER, fleet.buffer);
+    fleet.kinds.forEach((row, k) => { if (row.now) gl.bufferSubData(gl.ARRAY_BUFFER, k * MANY * INSTANCE * 4, fleet.data, k * MANY * INSTANCE, row.now * INSTANCE); });
+  }
+
+  private shadows() {
+    const { gl } = this;
+    this.use('beam');
+    this.fleet.kinds.forEach((row, k) => {
+      if (!row.now) return;
+      const speaker = k < 2, long = KINDS[k] === 'bus' ? 5.2 : KINDS[k] === 'car' ? 2.3 : KINDS[k] === 'auto' ? 1.6 : 1.1;
+      if (speaker) { gl.uniform4f(this.at('beam', 'uReach'), 1.5, 1.5, 1.7, 0); gl.uniform2f(this.at('beam', 'uFoot'), 0.42, k ? 0.8 : 0.48); }
+      else { gl.uniform4f(this.at('beam', 'uReach'), long + 3, long + 14, 5, 1); gl.uniform2f(this.at('beam', 'uFoot'), long, KINDS[k] === 'bus' ? 1.5 : KINDS[k] === 'scooter' ? 0.4 : 1.05); }
+      gl.bindVertexArray(row.shadow);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, row.now);
+    });
+  }
+
+  private drawSolids() {
+    const { gl } = this;
+    gl.enable(gl.BLEND);
+    this.use('solid');
+    const some = (from: number, to: number) => {
+      for (let k = from; k < to; k++) {
+        const row = this.fleet.kinds[k]!;
+        if (!row.now) continue;
+        gl.bindVertexArray(row.vao);
+        gl.drawArraysInstanced(gl.TRIANGLES, row.from, row.count, row.now);
+      }
+    };
+    // Behind a building the speaker shows through as a ghost, so it can never be lost.
+    gl.depthMask(false);
+    gl.depthFunc(gl.GREATER);
+    gl.uniform1f(this.at('solid', 'uGhost'), 1);
+    some(0, 2);
+    gl.depthMask(true);
+    gl.depthFunc(gl.LEQUAL);
+    gl.uniform1f(this.at('solid', 'uGhost'), 0);
+    some(0, KINDS.length);
+    gl.disable(gl.BLEND);
   }
 
   /** Metres east and north of the street's centre. */
@@ -378,27 +528,19 @@ export class CityLayer implements CustomLayerInterface {
     this.gl.drawArrays(this.gl.TRIANGLES, 0, part.count);
   }
 
-  private use(name: string, vs: string, fs: string) {
-    const { gl } = this;
-    let known = this.programs.get(name);
-    if (!known) {
-      const p = gl.createProgram()!;
-      for (const [type, source] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]] as const) {
-        const s = gl.createShader(type)!;
-        gl.shaderSource(s, source);
-        gl.compileShader(s);
-        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(`${name}: ${gl.getShaderInfoLog(s)}`);
-        gl.attachShader(p, s);
-      }
-      gl.linkProgram(p);
-      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`${name}: ${gl.getProgramInfoLog(p)}`);
-      this.programs.set(name, (known = { p, at: new Map() }));
+  private use(name: string) {
+    const { gl } = this, known = this.programs.get(name)!;
+    if (!known.checked) {
+      known.checked = true;
+      if (!gl.getProgramParameter(known.p, gl.LINK_STATUS) && !gl.isContextLost())
+        throw new Error(`${name}: ${gl.getProgramInfoLog(known.p)} ${gl.getAttachedShaders(known.p)!.map((s) => gl.getShaderInfoLog(s)).join(' ')}`);
     }
     gl.useProgram(known.p);
-    gl.uniformMatrix4fv(this.at(name, 'uView'), false, new Float32Array(this.view));
+    gl.uniformMatrix4fv(this.at(name, 'uView'), false, this.view32);
     gl.uniform1f(this.at(name, 'uClock'), this.clock);
     gl.uniform1f(this.at(name, 'uStill'), this.still ? 1 : 0);
     gl.uniform1f(this.at(name, 'uDetail'), this.detail ? 1 : 0);
+    gl.uniform1f(this.at(name, 'uHaze'), this.relief);
   }
 
   private at(name: string, uniform: string) {

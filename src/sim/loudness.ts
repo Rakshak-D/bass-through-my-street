@@ -14,10 +14,10 @@ export const WINDOW_LOSS = { open: 10, closed: 18 } as const;
 export type WindowState = keyof typeof WINDOW_LOSS;
 
 export const BANDS = [
-  { from: 75, key: 'shake', label: 'Shakes the room', line: 'You feel every kick in your chest.' },
-  { from: 60, key: 'awake', label: 'Hard to sleep', line: 'The beat comes through the pillow.' },
-  { from: 48, key: 'thump', label: 'Dull thump', line: 'There, if you listen for it.' },
-  { from: -Infinity, key: 'calm', label: 'Barely there', line: 'A ceiling fan would hide it.' },
+  { from: 75, key: 'shake', label: 'Shakes the room' },
+  { from: 60, key: 'awake', label: 'Hard to sleep' },
+  { from: 48, key: 'thump', label: 'Dull thump' },
+  { from: -Infinity, key: 'calm', label: 'Barely there' },
 ] as const;
 export type Band = (typeof BANDS)[number];
 

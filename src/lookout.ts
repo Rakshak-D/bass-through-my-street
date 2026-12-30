@@ -45,7 +45,7 @@ export class Lookout {
     return new Promise<boolean>((done) => {
       const frame = (now: number) => {
         if (mine !== this.flight) return done(false);
-        const t = this.still ? 1 : Math.min(1, (now - began) / ms), k = ease(t);
+        const t = this.still || ms <= 0 ? 1 : Math.min(1, (now - began) / ms), k = ease(t);
         this.aim(mix(from[0], to[0], k), mix(from[1], to[1], Math.min(1, k * 1.15)));
         this.city.relief = this.up ? k : 1 - k;
         if (t < 1) requestAnimationFrame(frame);

@@ -3,6 +3,8 @@ import { HEAT } from '../heat';
 
 const rgb = (hex: string) => `vec3(${[1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255).toFixed(4)).join()})`;
 const NIGHT = rgb('#1b1140');
+/** The glow of a city on its own dust, where the ground meets the sky. */
+const HAZE = rgb('#4a2168');
 const heat = `vec3 heat(float db){ vec3 c=${rgb(HEAT[0]![1])};
 ${HEAT.slice(1).map(([db, hex], i) => `c=mix(c,${rgb(hex)},clamp((db-${HEAT[i]![0]}.)/${db - HEAT[i]![0]}.,0.,1.));`).join('\n')}
 return c; }`;
@@ -21,7 +23,7 @@ layout(location=0) in vec3 aPos; layout(location=1) in vec3 aSide; layout(locati
 uniform mat4 uView; uniform float uPick,uHover,uRise;
 ${HOME}
 ${heat}
-out vec3 vColour; out vec4 vWall; flat out vec4 vHome; out float vFar;
+out vec3 vColour; out vec4 vWall; flat out vec4 vHome; out float vFar; out vec2 vSpot;
 void main(){
   float db=-99., since=99.; vec3 p=aPos;
   if(aMeta.x>=0.) home(aMeta.x,db,since);
@@ -39,13 +41,13 @@ void main(){
   else c=mix(vec3(.07,.05,.16),c,.18)*(aSide.x==0.&&aSide.y==0.?1.9:1.1+.6*light);
   float chosen=abs(aMeta.x-uPick)<.5&&aMeta.x>=0.?1.:0., over=abs(aMeta.x-uHover)<.5&&aMeta.x>=0.?1.:0.;
   c=mix(c,vec3(1.),chosen*(aSide.z<.5?.10:.42)+over*.16);
-  vColour=c; vWall=vec4(aMeta.y,aPos.z,aSide.z,aMeta.z); vHome=vec4(awake,loud,aMeta.xz); vFar=length(aPos.xy);
+  vColour=c; vWall=vec4(aMeta.y,aPos.z,aSide.z,aMeta.z); vHome=vec4(awake,loud,aMeta.xz); vFar=length(aPos.xy); vSpot=aPos.xy;
   gl_Position=uView*vec4(p,1.);
 }`;
 
 export const HOMES_FS = `#version 300 es
 precision highp float;
-in vec3 vColour; in vec4 vWall; flat in vec4 vHome; in float vFar; uniform float uClock; out vec4 o;
+in vec3 vColour; in vec4 vWall; flat in vec4 vHome; in float vFar; in vec2 vSpot; uniform float uClock,uDetail,uHaze; out vec4 o;
 ${HASH}
 void main(){
   vec3 c=vColour;
@@ -54,13 +56,45 @@ void main(){
     float blur=fwidth(g.x)+fwidth(g.y), clear=1.-smoothstep(.45,1.3,blur);
     vec2 e=vec2(fwidth(g.x),fwidth(g.y))*.7+.01;
     float pane=smoothstep(.24-e.x,.24+e.x,f.x)*(1.-smoothstep(.76-e.x,.76+e.x,f.x))*smoothstep(.26-e.y,.26+e.y,f.y)*(1.-smoothstep(.78-e.y,.78+e.y,f.y))*step(.2,vWall.y);
+    float seed=vHome.w, down=vWall.z*1000.-vWall.y, near=uDetail*(1.-smoothstep(.10,.42,blur));
+    // Shops on the ground floor of some buildings, shut for the night.
+    float shop=step(.62,hash(vec2(seed*517.,3.)))*step(vWall.y,3.1)*step(6.,vWall.z*1000.);
+    pane*=step((cell.y+.78)*3.+.6,vWall.z*1000.)*(1.-shop);
     float r=hash(cell+vHome.w*vec2(371.,113.));
     // A few night owls anyway. Everyone else is up once the bass gets in.
     float lit=step(r,vHome.z<0.?.05:mix(.05,.92,vHome.x));
-    vec3 glass=mix(c*.55,vec3(1.,.86,.50),lit);
-    c=mix(c,glass,pane*clear)+vec3(1.,.8,.45)*vHome.x*(1.-clear)*.10;
+    float tv=step(.95,hash(cell+seed*71.))*uDetail;
+    vec3 lamp=mix(mix(vec3(1.,.86,.50),vec3(1.,.74,.40),hash(cell*1.7+seed)),vec3(.55,.74,1.)*(.8+.2*sin(uClock*9.+r*40.)*sin(uClock*5.3+r*17.)),tv);
+    vec3 glass=mix(c*.55,lamp,lit);
+    // Darker where the wall meets the street, a pale lip where it meets the sky.
+    vec3 wall=c*mix(.70,1.,smoothstep(0.,6.,vWall.y));
+    wall*=1.+.16*(1.-smoothstep(.35,.45+fwidth(down),down))*clear;
+    wall*=1.-.13*near*(1.-smoothstep(.03,.05+e.y,min(f.y,1.-f.y)));
+    c=mix(wall,glass,pane*clear)+vec3(1.,.8,.45)*vHome.x*(1.-clear)*.10;
+    if(near>0.){
+      // A cross bar in each window, and balconies on some columns of flats.
+      c=mix(c,c*.55,near*pane*(1.-smoothstep(.012,.02+e.x,abs(f.x-.5))));
+      float deck=step(.68,hash(vec2(cell.x,seed*93.)))*step(3.,vWall.y)*step((cell.y+.78)*3.+.6,vWall.z*1000.)*(1.-shop);
+      float rail=deck*step(.12,f.x)*step(f.x,.88)*step(f.y,.36);
+      float bars=.55+.45*step(.5,fract(f.x*9.));
+      c=mix(c,wall*(f.y>.31?1.55:f.y<.07?1.30:mix(1.,.72,bars)),rail*near);
+      c*=1.-.30*deck*near*step(.12,f.x)*step(f.x,.88)*smoothstep(.93,1.,f.y);
+      // Rolled shutters under a painted board.
+      vec3 paint=.55+.45*cos(6.283*(hash(vec2(floor(g.x*.5),seed))+vec3(.02,.36,.62)));
+      float board=step(2.35,vWall.y), edge=step(.04,fract(g.x*.5))*step(fract(g.x*.5),.96);
+      vec3 shut=wall*(.62+.16*step(.5,fract(vWall.y*4.5)));
+      c=mix(c,mix(shut,mix(c,paint,.34)*(.8+.5*vHome.x),board)*mix(.6,1.,edge),shop*near);
+    }
   }
-  float fog=smoothstep(330.,540.,vFar); c=mix(c,${NIGHT},fog*.88);
+  else if(vWall.z<1.5&&uDetail>.5){
+    // Roofs: old rain stains, and a slab grid close up.
+    vec2 q=vSpot*.22; vec2 a=floor(q), b=fract(q); b=b*b*(3.-2.*b);
+    float n=mix(mix(hash(a),hash(a+vec2(1,0)),b.x),mix(hash(a+vec2(0,1)),hash(a+vec2(1,1)),b.x),b.y);
+    float px=fwidth(vSpot.x)+fwidth(vSpot.y); vec2 t=abs(fract(vSpot/2.4)-.5);
+    c*=1.+(n-.5)*.15*(1.-smoothstep(1.2,3.,px));
+    c*=1.-.09*step(.485,max(t.x,t.y))*(1.-smoothstep(.10,.30,px));
+  }
+  float fog=smoothstep(330.,540.,vFar); c=mix(c,mix(${NIGHT},${HAZE},uHaze),fog*.88);
   o=vec4(c,1.);
 }`;
 
@@ -72,8 +106,7 @@ void main(){ vRoad=aRoad; vAt=aPos.xy; vKind=aPos.z; gl_Position=uView*vec4(aPos
 
 export const GROUND_FS = `#version 300 es
 precision highp float;
-in vec4 vRoad; in vec2 vAt; flat in float vKind; uniform float uClock,uStill,uDetail; out vec4 o;
-${HASH}
+in vec4 vRoad; in vec2 vAt; flat in float vKind; uniform float uClock,uHaze; out vec4 o;
 void main(){
   float far=length(vAt), a=1.; vec3 c=${rgb('#271a58')};
   if(vKind<.5) c=${rgb('#291c5c')};
@@ -90,18 +123,9 @@ void main(){
       // Street lamps on alternate sides.
       float n=floor(u/27.), s=mod(n,2.)*2.-1.; vec2 l=vec2((fract(u/27.)-.5)*27.,v-s*w*.42);
       c+=vec3(1.,.66,.28)*exp(-dot(l,l)*.030)*.24+vec3(1.,.85,.6)*exp(-dot(l,l)*2.2)*.8;
-      if(uDetail>.5&&uStill<.5) for(int k=0;k<2;k++){
-        float d=k==0?1.:-1., gap=74., pos=(u*d-uClock*(vKind>3.5?11.:6.5)+vRoad.w*311.)/gap, cell=floor(pos);
-        if(hash(vec2(cell,vRoad.w*97.+float(k)))>(vKind>3.5?.42:.14)) continue;
-        vec2 q=vec2((fract(pos)-.5)*gap,(v-d*w*.23)); vec2 y=vec2(q.x,abs(q.y)-.62);
-        float body=smoothstep(2.3,2.0,abs(q.x))*smoothstep(1.05,.85,abs(q.y));
-        c=mix(c,vec3(.10,.07,.22),body*.85);
-        c+=vec3(1.,.93,.72)*(exp(-dot(y-vec2(2.1,0.),y-vec2(2.1,0.))*5.)*1.6+(q.x>2.?exp(-(q.x-2.)*.22-q.y*q.y*.9)*.42:0.));
-        c+=vec3(1.,.13,.22)*exp(-dot(y+vec2(2.1,0.),y+vec2(2.1,0.))*5.)*1.5;
-      }
     }
   }
-  a*=1.-smoothstep(620.,980.,far); o=vec4(c*a,a);
+  c=mix(c,${HAZE},uHaze*.8*smoothstep(260.,900.,far)); a*=1.-smoothstep(620.,980.,far); o=vec4(c*a,a);
 }`;
 
 export const FLAT_VS = `#version 300 es
@@ -110,8 +134,8 @@ uniform mat4 uView; uniform float uHalf; out vec2 vUv; out vec2 vAt;
 void main(){ vec2 c=vec2(gl_VertexID&1,gl_VertexID>>1&1); vUv=c; vAt=(c*2.-1.)*uHalf*vec2(1.,-1.); gl_Position=uView*vec4(vAt,.02,1.); }`;
 
 export const BASE_FS = `#version 300 es
-precision highp float; in vec2 vAt; out vec4 o;
-void main(){ float a=1.-smoothstep(500.,980.,length(vAt)); vec3 c=${rgb('#231650')}; o=vec4(c*a,a); }`;
+precision highp float; in vec2 vAt; uniform float uHaze; out vec4 o;
+void main(){ float far=length(vAt), a=max(1.-smoothstep(500.,980.,far),uHaze); vec3 c=mix(${rgb('#231650')},${HAZE},uHaze*smoothstep(200.,1100.,far)); o=vec4(c*a,a); }`;
 
 export const WAVES_FS = `#version 300 es
 precision highp float; in vec2 vUv; in vec2 vAt; uniform sampler2D uPicture; uniform float uGlow; out vec4 o;
@@ -195,5 +219,77 @@ void main(){ vUv=aUv; gl_Position=uView*vec4(aPos,1.); gl_Position.xy+=aShift*2.
 export const SPRITES_FS = `#version 300 es
 precision highp float; in vec3 vUv; uniform sampler2D uSheet; out vec4 o;
 void main(){ o=texture(uSheet,vUv.xy)*vUv.z; }`;
+
+/** Traffic and the speaker: real little models, lit like the houses. */
+const INSTANCES = `layout(location=3) in vec4 iPlace; layout(location=4) in vec4 iShape; layout(location=5) in vec4 iLook;`;
+export const SOLID_VS = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos; layout(location=1) in vec3 aSide; layout(location=2) in float aPart;
+${INSTANCES}
+uniform mat4 uView; out vec3 vSide; out vec2 vHigh; flat out vec4 vLook; flat out float vPart; flat out float vSeed; out float vFar;
+void main(){
+  vec3 p=aPos;
+  // Cones pump along the way they face.
+  if(aPart>7.5&&aPart<9.5) p.x+=sign(aSide.x)*iLook.y*.055;
+  p.xy*=iShape.x; p.z*=iShape.y;
+  float cr=cos(iShape.w), sr=sin(iShape.w); p.yz=vec2(p.y*cr-p.z*sr,p.y*sr+p.z*cr);
+  float c=cos(iPlace.w), s=sin(iPlace.w);
+  vSide=vec3(aSide.x*c-aSide.y*s,aSide.x*s+aSide.y*c,aSide.z);
+  vec3 at=vec3(iPlace.xy+vec2(p.x*c-p.y*s,p.x*s+p.y*c),iPlace.z+p.z);
+  vHigh=vec2(aPos.z,iLook.w); vLook=iLook; vPart=aPart; vSeed=iShape.z; vFar=length(at.xy);
+  gl_Position=uView*vec4(at,1.);
+}`;
+export const SOLID_FS = `#version 300 es
+precision highp float; in vec3 vSide; in vec2 vHigh; flat in vec4 vLook; flat in float vPart,vSeed; in float vFar; uniform float uGhost; out vec4 o;
+vec3 paint(float s){ return s<.30?vec3(.86,.84,.95):s<.48?vec3(.62,.60,.74):s<.62?vec3(.74,.16,.26):s<.76?vec3(.20,.33,.72):s<.88?vec3(.28,.24,.40):vec3(.95,.62,.18); }
+void main(){
+  vec3 n=normalize(vSide);
+  float light=.50+.26*max(0.,n.z)+.24*dot(n,normalize(vec3(-.42,.62,.5)));
+  int k=int(vPart+.5); vec3 c; float glow=0.;
+  if(k==0) c=paint(vSeed);
+  else if(k==1) c=vec3(.10,.09,.24)+.22*max(0.,n.z);
+  else if(k==2) c=vec3(.07,.05,.14);
+  else if(k==3){ c=vec3(1.,.94,.76)*(1.+vLook.x*.6); glow=vLook.w>.5||vLook.x>.5?1.:.35; }
+  else if(k==4){ c=vec3(1.,.13,.22); glow=vLook.w>.5?1.:.45; }
+  else if(k==5){ c=mix(vec3(.55,.26,.08),vec3(1.,.62,.10)*1.3,vLook.x); glow=vLook.x; }
+  else if(k==6) c=${rgb('#ffb31f')}*(.80+.28*clamp(vHigh.x,0.,1.));
+  else if(k==7) c=vec3(.13,.09,.27);
+  else if(k==8){ c=vec3(.25,.18,.48)+vec3(.55,.10,.34)*vLook.y; }
+  else if(k==9){ c=${rgb('#fb2a7b')}*(1.+vLook.y*.7); glow=.75; }
+  else if(k==10) c=vec3(.12,.50,.30);
+  else if(k==11) c=vec3(1.,.76,.16);
+  else if(k==12) c=mix(vec3(.18,.36,.80),vec3(.80,.20,.30),step(.6,vSeed));
+  else if(k==13){ c=mix(vec3(.16,.12,.30),vec3(1.,.84,.52),vLook.w>.5?.55:.12); glow=vLook.w>.5?.45:0.; }
+  else c=paint(fract(vSeed*7.3));
+  if(k>=6&&k<=9) light=mix(light,1.,.45);
+  c*=mix(light*1.15,1.,glow);
+  c=mix(c,${NIGHT},smoothstep(330.,540.,vFar)*.8*(1.-glow*.5));
+  float a=vLook.z*(1.-uGhost*.62); o=vec4(c*a,a);
+}`;
+/** What each one throws on the road: a shadow, headlight beams, a red smear behind. */
+export const BEAM_VS = `#version 300 es
+precision highp float;
+${INSTANCES}
+uniform mat4 uView; uniform vec4 uReach; out vec2 vAt; flat out vec4 vLook; flat out vec4 vShape;
+void main(){
+  vec2 q=vec2(gl_VertexID&1,gl_VertexID>>1&1); vAt=vec2(mix(-uReach.x,uReach.y,q.x),(q.y*2.-1.)*uReach.z)*iShape.x;
+  float c=cos(iPlace.w), s=sin(iPlace.w); vLook=iLook; vShape=vec4(iShape.x,iPlace.z,iShape.yz);
+  gl_Position=uView*vec4(iPlace.xy+vec2(vAt.x*c-vAt.y*s,vAt.x*s+vAt.y*c),.04,1.);
+}`;
+export const BEAM_FS = `#version 300 es
+precision highp float; in vec2 vAt; flat in vec4 vLook; flat in vec4 vShape; uniform vec4 uReach; uniform vec2 uFoot; out vec4 o;
+void main(){
+  vec2 p=vAt/max(vShape.x,.01); float lift=clamp(1.-vShape.y/(8.*vShape.x),.25,1.);
+  float shade=.62*lift*(1.-smoothstep(.55,1.25,length(p/uFoot)));
+  vec3 c=vec3(0.);
+  if(uReach.w>.5&&vLook.w>.5){
+    float x=p.x-uFoot.x*.8, y=abs(p.y)-uFoot.y*.45;
+    if(x>0.) c+=vec3(1.,.90,.66)*exp(-x*.16)*exp(-y*y/(.25+x*x*.035))*(.85+vLook.x*.6)*smoothstep(uReach.y,uReach.y*.6,p.x);
+    c+=vec3(1.,.10,.20)*exp(-dot(p+vec2(uFoot.x*1.05,0.),p+vec2(uFoot.x*1.05,0.))*.40)*.75;
+  }
+  if(uReach.w>.5) c+=vec3(1.,.55,.08)*vLook.x*(1.-vLook.w)*exp(-dot(p,p)*.10)*.55;
+  if(uReach.w<.5) c+=vec3(.98,.17,.48)*vLook.y*(1.-smoothstep(.6,2.6,length(p/uFoot)))*.55;
+  o=vec4(c,shade)*vLook.z;
+}`;
 
 export const HALF = SIZE_M / 2;

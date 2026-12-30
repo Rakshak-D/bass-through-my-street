@@ -25,6 +25,8 @@ export interface StreetData {
   roads: Road[];
   names: { text: string; line: LngLat[] }[];
   quiet: QuietPlace[];
+  /** Shops, halls and offices with a name on the map. */
+  known: { name: string; at: LngLat; hall: boolean }[];
 }
 
 const KINDS: Record<string, PlaceKind> = {
@@ -36,6 +38,8 @@ const ROADS: Record<string, [RoadKind, number]> = {
   minor: ['lane', 7], service: ['lane', 4], track: ['lane', 3], path: ['lane', 2], rail: ['rail', 3],
 };
 
+/** Named things that are not buildings. */
+const BESIDE = new Set(['bus', 'railway', 'park', 'parking', 'gate', 'atm', 'playground', 'pitch', 'swimming_pool', 'entrance']);
 const n14 = 2 ** ZOOM;
 export function tilesAround([lng, lat]: LngLat, halfMetres = SIZE_M / 2) {
   const dLat = halfMetres / 110_574;
@@ -85,7 +89,7 @@ function tileBytes(x: number, y: number) {
 export async function loadStreet(center: LngLat): Promise<StreetData> {
   const tiles = tilesAround(center, CITY_M);
   const bytes = await Promise.all(tiles.map(({ x, y }) => tileBytes(x, y)));
-  const out: StreetData = { center, buildings: [], neighbours: [], flat: [], green: [], water: [], roads: [], names: [], quiet: [] };
+  const out: StreetData = { center, buildings: [], neighbours: [], flat: [], green: [], water: [], roads: [], names: [], quiet: [], known: [] };
   bytes.forEach((b, i) => decode(b, tiles[i]!.x, tiles[i]!.y, out));
   const seen = new Set<string>();
   out.quiet = out.quiet.filter((q) => {
@@ -156,8 +160,9 @@ export function decode(bytes: Uint8Array, tx: number, ty: number, out: StreetDat
   });
   each('poi', (f, points, near) => {
     const kind = KINDS[String(f.properties['subclass'])] ?? KINDS[String(f.properties['class'])];
-    const at = points[0]?.[0];
-    if (kind && at && near < SIZE_M / 2) out.quiet.push({ kind, at, name: String(f.properties['name:en'] ?? f.properties['name'] ?? '') });
+    const at = points[0]?.[0], name = String(f.properties['name:en'] ?? f.properties['name'] ?? '');
+    if (name && at && near < SIZE_M / 2 && !BESIDE.has(String(f.properties['class']))) out.known.push({ name, at, hall: ['community_centre', 'events_venue', 'nightclub'].includes(String(f.properties['subclass'])) });
+    if (kind && at && near < SIZE_M / 2) out.quiet.push({ kind, at, name });
   });
 }
 

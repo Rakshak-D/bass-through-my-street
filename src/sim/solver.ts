@@ -16,16 +16,15 @@ precision highp float; precision highp sampler2D;
 uniform sampler2D uState,uTrace,uWall; uniform vec2 uSource; uniform float uKick,uTime,uFadeTrace,uBegan;
 layout(location=0) out vec4 oState; layout(location=1) out vec4 oTrace;
 const float K=${COURANT2.toFixed(8)}, B=${(Math.sqrt(COURANT2) * WALL_ADMITTANCE * 0.5).toFixed(8)};
-float pick(ivec2 q,float p,inout float walls){
-  if(texelFetch(uWall,q,0).r>.5){ walls+=1.; return 0.; }
-  return texelFetch(uState,q,0).r-p;
-}
 void main(){
   ivec2 q=ivec2(gl_FragCoord.xy); vec4 trace=texelFetch(uTrace,q,0);
-  if(texelFetch(uWall,q,0).r>.5 || q.x<1||q.y<1||q.x>${N - 2}||q.y>${N - 2}){ oState=vec4(0); oTrace=trace; return; }
-  vec2 s=texelFetch(uState,q,0).rg; float walls=0.;
-  float lap=pick(q+ivec2(1,0),s.r,walls)+pick(q-ivec2(1,0),s.r,walls)+pick(q+ivec2(0,1),s.r,walls)+pick(q-ivec2(0,1),s.r,walls);
-  float b=B*walls;
+  // One look says whether this is a wall, and which of its four sides touch one.
+  int m=int(texelFetch(uWall,q,0).r*255.+.5);
+  if(m>200){ oState=vec4(0); oTrace=trace; return; }
+  vec2 s=texelFetch(uState,q,0).rg;
+  vec4 open=vec4((m&1)==0,(m&2)==0,(m&4)==0,(m&8)==0);
+  vec4 by=vec4(texelFetch(uState,q+ivec2(1,0),0).r,texelFetch(uState,q-ivec2(1,0),0).r,texelFetch(uState,q+ivec2(0,1),0).r,texelFetch(uState,q-ivec2(0,1),0).r);
+  float lap=dot(by-s.r,open), b=B*(4.-dot(open,vec4(1)));
   vec2 e=min(vec2(q),vec2(${N - 1})-vec2(q)); float edge=max(0.,(48.-min(e.x,e.y))/48.);
   float sponge=1.-.10*edge*edge;
   float next=(2.*s.r-(1.-b)*s.g*sponge+K*lap)/(1.+b)*sponge;
@@ -44,7 +43,7 @@ uniform sampler2D uState,uTrace,uWall; uniform float uGain,uFade,uTime; uniform 
 float at(ivec2 q){ return texelFetch(uState,clamp(q,ivec2(0),ivec2(${N - 1})),0).r; }
 void main(){
   ivec2 q=ivec2(gl_FragCoord.xy);
-  if(texelFetch(uWall,q,0).r>.5){ o=vec4(0); return; }
+  if(texelFetch(uWall,q,0).r>.8){ o=vec4(0); return; }
   float near=(at(q+ivec2(2,0))+at(q-ivec2(2,0))+at(q+ivec2(0,2))+at(q-ivec2(0,2)))*.25;
   float far=length(vec2(q)-uSource)*${CELL};
   // Undo the natural fading with distance, so the front stays readable to the edge.
@@ -60,6 +59,11 @@ void main(){
   vec2 g=min(vec2(q),vec2(${N - 1})-vec2(q)); float rim=smoothstep(8.,70.,min(g.x,g.y));
   float a=clamp(max(max(c.r,c.g),c.b)*1.15,0.,1.)*rim*uFade; o=vec4(min(c,vec3(1))*rim*uFade,a);
 }`;
+
+/** Steps aside for a moment. Timers are held back four milliseconds each time; messages are not. */
+const door = new MessageChannel(), waiting: (() => void)[] = [];
+door.port1.onmessage = () => waiting.shift()?.();
+const breath = () => new Promise<void>((r) => { waiting.push(r); door.port2.postMessage(0); });
 
 export class Unsupported extends Error {}
 /** Somebody moved the speaker, so this answer is no longer wanted. */
@@ -134,7 +138,11 @@ export class WaveSolver {
   setWalls(ids: Int32Array) {
     const { gl } = this;
     const mask = new Uint8Array(N * N);
-    for (let i = 0; i < mask.length; i++) mask[i] = ids[i] ? 255 : 0;
+    for (let i = 0; i < mask.length; i++) {
+      const x = i % N, y = (i / N) | 0;
+      // The outermost ring is silent, like the inside of a wall, but nothing bounces off it.
+      mask[i] = ids[i] || x < 1 || y < 1 || x > N - 2 || y > N - 2 ? 255 : Number(ids[i + 1]! > 0) | (Number(ids[i - 1]! > 0) << 1) | (Number(ids[i + N]! > 0) << 2) | (Number(ids[i - N]! > 0) << 3);
+    }
     gl.bindTexture(gl.TEXTURE_2D, this.wall);
     this.plainPixels();
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, N, N, gl.RED, gl.UNSIGNED_BYTE, mask);
@@ -166,6 +174,8 @@ export class WaveSolver {
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
   }
 
+  get lost() { return this.gl.isContextLost(); }
+
   /** Raw pressure right now, for drawing the waves in relief. */
   get water() { return this.sides[this.turn]!.state; }
   get at() { return this.source; }
@@ -185,6 +195,10 @@ export class WaveSolver {
     gl.uniform1i(this.spot(this.step, 'uWall'), 2);
     gl.uniform2f(this.spot(this.step, 'uSource'), Math.round(this.source.x), Math.round(this.source.y));
     this.bind(2, this.wall);
+    // Before the first wave gets somewhere there is nothing to work out. Only from silence, and only when nobody is watching.
+    const { x, y } = this.source, front = Math.ceil(((this.time - this.began) / DT + count) * Math.sqrt(COURANT2) * 1.04) + 16;
+    const ahead = !this.live && front < N;
+    if (ahead) { gl.enable(gl.SCISSOR_TEST); gl.scissor(Math.max(0, Math.round(x) - front), Math.max(0, Math.round(y) - front), front * 2 + 1, front * 2 + 1); }
     for (let i = 0; i < count; i++) {
       const from = this.sides[this.turn]!;
       this.turn ^= 1;
@@ -197,6 +211,7 @@ export class WaveSolver {
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       this.steps++;
     }
+    if (ahead) gl.disable(gl.SCISSOR_TEST);
   }
 
   /** The same work in small bites, so slow phones stay responsive. */
@@ -211,14 +226,14 @@ export class WaveSolver {
       const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       gl.flush();
       if (!fence) continue;
-      while (gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED) await new Promise((r) => setTimeout(r, 0));
+      while (gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED) await breath();
       gl.deleteSync(fence);
       // Leave room for the map to draw between bites, whatever the graphics chip.
       const took = performance.now() - t;
       // The map's own frame is part of the wait, so tiny bites would only crawl.
       bite = took < 16 ? Math.min(192, bite * 2) : took > 45 ? Math.max(24, bite >> 1) : bite;
       // Always step aside once, or word that this run is stale could never get in.
-      await new Promise((r) => setTimeout(r, 0));
+      await breath();
       if (stop()) throw new Stopped();
       if (gl.isContextLost()) throw new Unsupported('The graphics card stopped responding.');
     }

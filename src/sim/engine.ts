@@ -41,12 +41,17 @@ export class Engine {
   private heard = new Recent<Reading>(60);
   private line: Promise<unknown> = Promise.resolve();
   private count = 0;
+  private playing = 0;
 
   /** The same place asked for twice, such as once ahead of time, is only built once. */
-  load(center: LngLat): Promise<Laid> {
+  async load(center: LngLat): Promise<Laid> {
     const key = center.map((v) => v.toFixed(6)).join();
     const known = this.laying.get(key);
-    if (known) return known;
+    if (known) {
+      const laid = await known;
+      // The drawing may outlive the street behind it when many places were looked at in between.
+      if (this.streets.get(`${laid.id}`)) return laid;
+    }
     const job = loadStreet(center).then((data) => this.lay(data, data.buildings));
     job.catch(() => this.laying.drop(key));
     return this.laying.set(key, job);
@@ -60,6 +65,8 @@ export class Engine {
   private lay(data: StreetData, buildings: Building[]): Laid {
     const street = new Street(data.center, buildings);
     const id = ++this.count;
+    // Looking ahead must never push out the street that is playing.
+    this.streets.get(`${this.playing}`);
     this.streets.set(`${id}`, { data, street, buildings });
     // Outlines that are only ever drawn stay here. The page needs just the drawing.
     return { id, data: { ...data, neighbours: [], flat: [], green: [], water: [] }, buildings, made: street.made, mesh: buildCity(data, buildings) };
@@ -73,17 +80,31 @@ export class Engine {
 
   /** One wave run at a time: they share a graphics buffer. */
   private queue<T>(job: () => Promise<T>, stop: Stop): Promise<T> {
-    const next = this.line.then(() => { if (stop()) throw new Stopped(); return job(); });
+    const next = this.line.then(async () => {
+      if (stop()) throw new Stopped();
+      try {
+        return await job();
+      } catch (e) {
+        // Phones take the graphics chip away from pages now and then. Start again once with a fresh one.
+        if (!this.solver.lost) throw e;
+        this.solver = new WaveSolver();
+        return job();
+      }
+    });
     this.line = next.catch(() => undefined);
     return next;
   }
 
   async listen(id: number, cell: Cell, stop: Stop = () => false): Promise<Reading> {
+    this.playing = id;
     const key = `${id}|${cell.x},${cell.y}`;
     return this.heard.get(key) ?? this.queue(async () => this.heard.get(key) ?? this.heard.set(key, await this.at(id).street.listen(this.solver, cell, stop)), stop);
   }
 
-  spot(id: number, now: Reading, protect: number, size: SpeakerSize, trim: number, onTry: (spot: Cell) => void, stop: Stop = () => false): Promise<Suggestion | null> {
-    return this.queue(() => this.at(id).street.kinderSpot(this.solver, now, protect, size, onTry, undefined, stop, trim), stop);
+  /** A quick estimate, for devices that cannot run the waves while the speaker rolls. */
+  guess(id: number, at: Cell): Reading { return this.at(id).street.guess(at); }
+
+  spot(id: number, now: Reading, protect: number, size: SpeakerSize, trim: number, tries: number, enough: number, onTry: (spot: Cell) => void, stop: Stop = () => false): Promise<Suggestion | null> {
+    return this.queue(() => this.at(id).street.kinderSpot(this.solver, now, protect, size, onTry, undefined, stop, trim, tries, enough), stop);
   }
 }

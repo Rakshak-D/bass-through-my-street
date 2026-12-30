@@ -130,7 +130,7 @@ export function warmPlaces() {
   worker = new Worker(new URL('../places.worker.ts', import.meta.url), { type: 'module' });
   worker.onmessage = ({ data }) => { waiting.get(data.id)?.(data.found); waiting.delete(data.id); };
   // No list, no harm: the online search still answers.
-  worker.onerror = () => { waiting.forEach((done) => done([])); waiting.clear(); };
+  worker.onerror = () => { waiting.forEach((done) => done([])); waiting.clear(); worker?.terminate(); worker = null; };
   return worker;
 }
 export const findPlaces = (text: string, near: LngLat) => new Promise<Place[]>((done) => {

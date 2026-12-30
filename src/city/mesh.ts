@@ -7,19 +7,23 @@ import type { StreetData } from '../data/tiles';
 export interface Mesh { vertices: Float32Array; count: number }
 
 class Pile {
-  private a = new Float32Array(1 << 16);
-  length = 0;
-  push(...v: number[]) {
-    if (this.length + v.length > this.a.length) {
+  private a: Float32Array;
+  private length = 0;
+  constructor(private stride: number, room: number) { this.a = new Float32Array(room * stride); }
+  /** Named arguments and plain writes: a city is a million numbers, and building lists of them is what takes the time. */
+  push(p: number, q: number, r: number, s: number, t: number, u = 0, v = 0, w = 0, x = 0) {
+    const l = this.length;
+    if (l + 9 > this.a.length) {
       const b = new Float32Array(this.a.length * 2);
       b.set(this.a);
       this.a = b;
     }
-    this.a.set(v, this.length);
-    this.length += v.length;
+    const a = this.a;
+    a[l] = p; a[l + 1] = q; a[l + 2] = r; a[l + 3] = s; a[l + 4] = t; a[l + 5] = u; a[l + 6] = v; a[l + 7] = w; a[l + 8] = x;
+    this.length = l + this.stride;
   }
-  done(stride: number): Mesh {
-    return { vertices: this.a.slice(0, this.length), count: this.length / stride };
+  done(): Mesh {
+    return { vertices: this.a.slice(0, this.length), count: this.length / this.stride };
   }
 }
 
@@ -43,12 +47,13 @@ export function buildCity(data: StreetData, homes: Building[]) {
 
 type ToMetres = (p: LngLat) => [number, number];
 
-/** x y z | normal x, normal y, kind | home id (-1 is outside the square), metres along the wall, seed */
+/** x y z | normal x, normal y, kind (a wall's kind carries its height in kilometres) | home id (-1 is outside the square), metres along the wall, seed */
 function homeMesh(homes: Building[], neighbours: Building[], m: ToMetres): Mesh {
-  const out = new Pile();
+  const out = new Pile(HOME_STRIDE, 1 << 16);
   const add = (b: Building, id: number, seed: number) => {
     const rings = b.rings.map((r) => r.slice(0, -1).map(m)).filter((r) => r.length > 2);
     if (!rings.length) return;
+    const wall = WALL + Math.min(0.4, b.height / 1000);
     let outer = 0;
     rings.forEach((ring, ri) => {
       let area = 0;
@@ -62,7 +67,7 @@ function homeMesh(homes: Building[], neighbours: Building[], m: ToMetres): Mesh 
         const len = Math.hypot(bx - ax, by - ay);
         if (len < 0.05) continue;
         const nx = ((by - ay) / len) * sign, ny = (-(bx - ax) / len) * sign;
-        const v = (x: number, y: number, z: number, at: number) => out.push(x, y, z, nx, ny, WALL, id, at, seed);
+        const v = (x: number, y: number, z: number, at: number) => out.push(x, y, z, nx, ny, wall, id, at, seed);
         v(ax, ay, 0, u); v(bx, by, 0, u + len); v(bx, by, b.height, u + len);
         v(ax, ay, 0, u); v(bx, by, b.height, u + len); v(ax, ay, b.height, u);
         u += len;
@@ -92,12 +97,12 @@ function homeMesh(homes: Building[], neighbours: Building[], m: ToMetres): Mesh 
   };
   homes.forEach((b, i) => add(b, i, hash(i)));
   neighbours.forEach((b, i) => add(b, -1, hash(i + 5000)));
-  return out.done(HOME_STRIDE);
+  return out.done();
 }
 
 /** x y | kind | metres along, metres across | width, seed */
 function groundMesh(data: StreetData, m: ToMetres): Mesh {
-  const out = new Pile();
+  const out = new Pile(GROUND_STRIDE, 1 << 15);
   const fill = (shapes: LngLat[][][], kind: number) => {
     for (const shape of shapes) {
       const rings = shape.map((r) => r.slice(0, -1).map(m));
@@ -145,7 +150,7 @@ function groundMesh(data: StreetData, m: ToMetres): Mesh {
       }
     });
   }
-  return out.done(GROUND_STRIDE);
+  return out.done();
 }
 
 /** Unit direction of travel through a point, `sign` 1 when `q` lies behind it. */
@@ -157,14 +162,14 @@ function unit(p: readonly number[], q: readonly number[], sign: number): [number
 
 /** x y top | home id, seed. The shader decides who is snoring and who is up. */
 function sleepers(homes: Building[], m: ToMetres): Mesh {
-  const out = new Pile();
+  const out = new Pile(ZZZ_STRIDE, 1 << 11);
   homes.forEach((b, i) => {
     const ring = b.rings[0]!;
     let x = 0, y = 0;
     for (let k = 1; k < ring.length; k++) { const p = m(ring[k]!); x += p[0] / (ring.length - 1); y += p[1] / (ring.length - 1); }
     out.push(x, y, b.height, i, hash(i + 77));
   });
-  return out.done(ZZZ_STRIDE);
+  return out.done();
 }
 
 export interface Sign { text: string; x: number; y: number; angle: number }

@@ -16,7 +16,24 @@ export class Fader {
   private knob: HTMLElement;
   private sleeper: HTMLElement;
 
-  constructor(private el: HTMLElement, private turned: (db: number) => void) {
+  /** Slides there by itself, slowly enough to watch. */
+  async glide(db: number, ms = 1100) {
+    const from = this.value, t0 = performance.now();
+    this.el.classList.add('auto');
+    await new Promise<void>((done) => {
+      const step = (now: number) => {
+        const t = Math.min(1, (now - t0) / ms);
+        this.value = from + (db - from) * (1 - (1 - t) ** 3);
+        this.place();
+        this.turned(this.value, false);
+        if (t < 1) requestAnimationFrame(step); else done();
+      };
+      requestAnimationFrame(step);
+    });
+    this.el.classList.remove('auto');
+  }
+
+  constructor(private el: HTMLElement, private turned: (db: number, byHand: boolean) => void) {
     el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="crowd" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffb31f"/><stop offset=".3" stop-color="#ff5a4d"/><stop offset=".6" stop-color="#d92864"/><stop offset="1" stop-color="#6a3fa3"/></linearGradient></defs><path class="slot" d="M${W / 2} 0V${H}"/><path class="crowd" fill="url(#crowd)"/></svg><span class="nap">${face('calm')}</span><span class="cap"></span>`;
     this.track = el.querySelector('.crowd')!;
     this.knob = el.querySelector('.cap')!;
@@ -46,7 +63,7 @@ export class Fader {
     if (v === this.limit) navigator.vibrate?.(12);
     this.value = v;
     this.place();
-    this.turned(v);
+    this.turned(v, true);
   }
 
   /** `loud`: dB in every room at full bass. `limit`: what counts as asleep. */
@@ -72,8 +89,6 @@ export class Fader {
     this.sleeper.hidden = this.limit === null;
     if (this.limit !== null) this.sleeper.style.top = `${(this.limit / LOWEST) * 100}%`;
   }
-
-  get sleepAt() { return this.limit; }
 
   private place() {
     this.knob.style.top = `${(this.value / LOWEST) * 100}%`;
