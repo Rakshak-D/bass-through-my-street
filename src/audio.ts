@@ -36,10 +36,17 @@ export class Sound {
   /** Goes up with every play and stop, so a slow start knows it is no longer wanted. */
   private ticket = 0;
   playing = false;
+  /** Told whenever the browser or the phone starts or stops holding the sound back. */
+  onHeld: (held: boolean) => void = () => {};
+  /** Is a tune wanted right now, whatever the browser thinks of it? */
+  private wanted = false;
 
   private async ready() {
     if (!this.ctx) {
       const ctx = (this.ctx = new AudioContext({ latencyHint: 'interactive' }));
+      // A phone call, a locked screen or another app can take the sound away at any time.
+      ctx.onstatechange = () => { if (this.wanted && !document.hidden) this.onHeld(ctx.state !== 'running'); };
+      document.addEventListener('visibilitychange', () => void this.away(document.hidden));
       this.wall = [125, 500, 2000].map((frequency) => new BiquadFilterNode(ctx, { type: 'highshelf', frequency, gain: 0 }));
       this.level = new GainNode(ctx, { gain: 0 });
       this.rumble = new GainNode(ctx, { gain: 0 });
@@ -84,6 +91,7 @@ export class Sound {
 
   async play() {
     const mine = ++this.ticket, late = () => mine !== this.ticket;
+    this.wanted = true;
     const ctx = await this.ready();
     if (!this.own && !this.made.has(this.beat)) this.made.set(this.beat, await makeBeat(ctx.sampleRate, this.beat));
     // Switched off, or on to another tune, while this one was getting ready.
@@ -102,12 +110,25 @@ export class Sound {
     this.source.connect(this.low);
     this.source.connect(this.wall[0]!);
     this.playing = true;
+    this.onHeld(false);
     this.listenFrom(this.where);
+  }
+
+  /** Nobody is looking: no sound from a page in the background. It carries on where it was. */
+  private async away(hidden: boolean) {
+    if (!this.ctx || !this.wanted) return;
+    const song = this.own && 'stream' in this.own ? this.own.stream : null;
+    try {
+      if (hidden) { song?.pause(); await this.ctx.suspend(); }
+      else { await Promise.race([this.ctx.resume(), new Promise((_, no) => setTimeout(() => no(new Error('held')), 700))]); if (this.playing) await song?.play(); this.onHeld(false); }
+    } catch { if (!document.hidden && this.wanted) this.onHeld(true); }
   }
 
   /** Lets the sound out if the browser was holding it back. */
   nudge() {
-    if (this.ctx && this.ctx.state !== 'running') void this.ctx.resume();
+    if (!this.ctx || this.ctx.state === 'running') return;
+    const song = this.playing && this.own && 'stream' in this.own ? this.own.stream : null;
+    void this.ctx.resume().then(() => song?.play()).catch(() => undefined);
   }
 
   /** Slides to a new listening place without restarting the song. */
@@ -155,6 +176,7 @@ export class Sound {
 
   stop() {
     this.ticket++;
+    this.wanted = false;
     this.playing = false;
     this.listenFrom(this.where);
     this.cut();
@@ -196,6 +218,8 @@ export class Sound {
   }
 
   private forget() {
+    // The old tune is gone, so nothing is playing until somebody presses play.
+    this.playing = false;
     this.cut();
     if (this.own && 'stream' in this.own) URL.revokeObjectURL(this.own.stream.src);
     this.own = null;

@@ -13,6 +13,7 @@ const ICON: Record<NonNullable<Found['kind']>, string> = {
   more: '<circle cx="10.500" cy="10.500" r="6.500"/><path d="m15.500 15.500 5 5"/>',
 };
 const KEPT = 'streets-visited';
+const NONE = 'No street found. Try the area and the city.';
 
 /** The search box: suggestions from the first letter, arrow keys, and no waiting on anyone's server. */
 export class Search {
@@ -25,6 +26,7 @@ export class Search {
   private timer = 0;
   private warm = 0;
   private troubled = 0;
+  private lastAsked = -1e9;
   private turn = 0;
   /** Looking for somebody's bed instead of a street to visit. */
   private bed = false;
@@ -42,7 +44,7 @@ export class Search {
         e.preventDefault();
         const n = this.items.length;
         if (n) this.choose((this.chosen + (e.key === 'ArrowDown' ? 1 : this.chosen < 0 ? 0 : -1) + n) % n);
-      } else if (e.key === 'Escape') { this.close(); box.value = ''; this.street(); box.blur(); }
+      } else if (e.key === 'Escape') { this.close(); this.items = []; this.about = ''; this.chosen = -1; this.list.replaceChildren(); box.value = ''; this.street(); box.blur(); }
     });
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -169,12 +171,25 @@ export class Search {
   /** Only when asked for: this service does not allow searching on every key. */
   private async askEveryone() {
     const text = this.box.value.trim(), mine = ++this.turn;
+    const known = this.asked.get(`all ${fold(text)}`);
+    if (known) return known.length ? this.show(known, text, false) : this.note(NONE);
     this.note('Looking…');
     const near = this.world.near();
-    const found = await askPhoton(text, near, AbortSignal.timeout(4000)).then((l) => (l.length ? l : Promise.reject(new Error('none')))).catch(() => askNominatim(text, AbortSignal.timeout(8000))).catch(() => null);
+    let found: Found[] | null = null;
+    // Photon said it was in trouble a moment ago? Leave it alone and go straight to the other one.
+    if (performance.now() >= this.troubled) found = await askPhoton(text, near, AbortSignal.timeout(4000)).catch(() => { this.troubled = performance.now() + 45_000; return null; });
+    if (!found?.length) {
+      // OpenStreetMap's own search asks for no more than one question a second.
+      const wait = this.lastAsked + 1100 - performance.now();
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      if (mine !== this.turn) return;
+      this.lastAsked = performance.now();
+      found = await askNominatim(text, AbortSignal.timeout(8000)).catch(() => found);
+    }
+    if (found) this.asked.set(`all ${fold(text)}`, found);
     if (mine !== this.turn) return;
-    if (found?.length) { this.asked.set(fold(text), found); this.show(found, text, false); }
-    else this.note(found ? 'Nothing found. Try the area and the city.' : 'Street search is not answering. Try an area or a city name.');
+    if (found?.length) this.show(found, text, false);
+    else this.note(found ? NONE : 'Street search is not answering. Try an area or a city name.');
   }
 
   private note(text: string) {

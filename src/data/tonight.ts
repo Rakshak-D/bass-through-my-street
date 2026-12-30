@@ -27,6 +27,6 @@ export function clockLine({ ahead, india }: Tonight, now = Date.now()) {
   const left = (24 - h) * 60 - m;
   const party = eve && h >= 12 ? `${left >= 60 ? `${Math.floor(left / 60)} h ` : ''}${left % 60} min to midnight` : day && h < 12 ? 'Happy New Year' : '';
   const late = h >= 22 || h < 6;
-  const rule = india && late ? 'outdoor speakers need a festive-night pass' : india && h >= 18 ? 'outdoor speakers off at 10 pm' : '';
+  const rule = india && late ? 'speakers outdoors need permission' : india && h >= 18 ? 'outdoor speakers off at 10 pm' : '';
   return { time, note: party || rule, late: india && late };
 }

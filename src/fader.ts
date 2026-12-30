@@ -98,7 +98,7 @@ export class Fader {
 
   private place() {
     this.knob.style.top = `${(this.value / LOWEST) * 100}%`;
-    this.el.setAttribute('aria-valuenow', `${Math.round(this.value)}`);
-    this.el.setAttribute('aria-valuetext', this.value ? `${Math.round(-this.value)} decibels less bass` : 'Full bass');
+    this.el.setAttribute('aria-valuenow', `${Math.round(this.value) || 0}`);
+    this.el.setAttribute('aria-valuetext', this.value > -0.5 ? 'Full bass' : `${Math.round(-this.value)} ${Math.round(-this.value) === 1 ? 'decibel' : 'decibels'} less bass`);
   }
 }

@@ -20,6 +20,9 @@ export function parseCoordinates(text: string): LngLat | null {
   return Math.abs(lat) <= 85 && Math.abs(lng) <= 180 ? [lng, lat] : null;
 }
 
+/** Search services get the town, not the doorstep: one decimal is about 11 km, two about 1 km. */
+const about = ([lng, lat]: LngLat, digits: number) => [['lat', lat.toFixed(digits)], ['lon', lng.toFixed(digits)]];
+
 /** Where a party with a wedding stack really happens. */
 const HALLS = ['events_venue', 'community_centre', 'nightclub', 'conference_centre'];
 /** Maps spell some names out in full. */
@@ -40,12 +43,12 @@ async function photon(path: string, q: string[][], signal: AbortSignal) {
 
 export function askPhoton(text: string, near: LngLat, signal: AbortSignal): Promise<Found[]> {
   const full = LONG.reduce((t, [short, long]) => t.replace(short, long), text);
-  return photon('api/', [['q', full], ['limit', '8'], ['lang', 'en'], ['lat', near[1].toFixed(3)], ['lon', near[0].toFixed(3)]], signal);
+  return photon('api/', [['q', full], ['limit', '8'], ['lang', 'en'], ...about(near, 1)], signal);
 }
 
 /** Wedding and party halls around a street, nearest first. */
 export async function askHalls(near: LngLat, signal: AbortSignal): Promise<Found[]> {
-  const found = await photon('reverse', [['lat', `${near[1].toFixed(4)}`], ['lon', near[0].toFixed(4)], ['radius', '4'], ['limit', '10'], ['lang', 'en'], ['osm_tag', 'amenity:events_venue']], signal);
+  const found = await photon('reverse', [...about(near, 2), ['radius', '4'], ['limit', '10'], ['lang', 'en'], ['osm_tag', 'amenity:events_venue']], signal);
   const wed = (f: Found) => Number(/kaly|mandap|mantap|wedding|party|banquet|marriage|function|convention|sabha/i.test(f.title));
   return found.sort((a, b) => wed(b) - wed(a)).map((f) => ({ ...f, kind: 'hall' as const }));
 }
