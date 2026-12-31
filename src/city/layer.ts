@@ -52,6 +52,8 @@ export class CityLayer implements CustomLayerInterface {
   add = 0;
   blend = 1;
   rise = 1;
+  /** Nobody knows yet who sleeps, so no Z and no face floats over a roof. */
+  unsure = false;
   still = false;
   detail = true;
   /** 0 lies the waves flat on the street, 1 stands them up. */
@@ -353,7 +355,7 @@ export class CityLayer implements CustomLayerInterface {
       gl.drawElements(gl.TRIANGLES, grid.count, gl.UNSIGNED_INT, 0);
       gl.depthMask(true);
     }
-    if (zzz) {
+    if (zzz && !this.unsure) {
       gl.enable(gl.BLEND);
       gl.depthMask(false);
       this.use('zzz');

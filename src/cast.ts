@@ -31,7 +31,7 @@ export class Cast {
   party = false;
   ghost: LngLat | null = null;
   nudge: LngLat | null = null;
-  bed: { at: LngLat; mood: Art } | null = null;
+  bed: { at: LngLat; mood: Art | null } | null = null;
   /** Where the friend who sent the dare put theirs. */
   theirs: LngLat | null = null;
   quiet: { at: LngLat; kind: PlaceKind }[] = [];
@@ -100,7 +100,7 @@ export class Cast {
         out.push({ art: 'hand', ...p, ax: -0.1, ay: 0.7, dx: 6 + go * 56, dy: 26 + go * 14, scale: t > 0.14 && t < 0.7 ? 0.88 : 1, alpha: Math.min(1, (1 - t) * 8) });
       }
     }
-    if (this.bed) {
+    if (this.bed?.mood) {
       const t = ease(clamp(since('bed') / 0.4));
       const shiver = this.bed.mood === 'shake' && !this.still ? Math.sin(now * 38) * this.bass * 4 : 0;
       const p = place(this.bed.at), box = this.speaker && place(this.speaker);

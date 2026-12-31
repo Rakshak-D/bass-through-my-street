@@ -29,6 +29,7 @@ import { DT, Stopped, Unsupported } from './sim/solver';
 import { Street, judge, turnDown, type Floor, type Reading, FLOOR_R } from './sim/street';
 import { Way } from './sim/way';
 import { floorChange, floorSays, steps, type Setup } from './steps';
+import { FEW, TALLY, UNMAPPED, allClear, knowledge, type Basis } from './tally';
 import { Thinker } from './thinker';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -52,6 +53,8 @@ interface State {
   now: Reading | null;
   /** The last full wave run. */
   reading: Reading | null;
+  /** The waves for this spot could not be worked out. */
+  failed: boolean;
   home: number | null; quiet: QuietPlace | null; open: boolean; before: Setup | null; after: Setup | null;
   /** Where people dance, and whether somebody put it there by hand. */
   floor: Floor; placed: boolean;
@@ -81,9 +84,16 @@ function fatal(e: unknown) {
 addEventListener('unhandledrejection', (e) => console.warn(e.reason));
 
 let toastTimer = 0;
-function say(text: string, ms = 4500) {
+function say(text: string, ms = 4500, offer?: { label: string; act: () => void }) {
   const t = $('toast');
   t.textContent = text;
+  if (offer) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = offer.label;
+    b.addEventListener('click', () => { t.hidden = true; offer.act(); });
+    t.append(b);
+  }
   t.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => (t.hidden = true), ms);
@@ -144,7 +154,7 @@ async function open(center: LngLat, place: string, wish: Wish = {}): Promise<boo
   try { return await visitStreet(center, place, wish); } catch (e) {
     // The street came but could not be stood up. Never leave a loading page behind.
     document.body.classList.remove('loading');
-    if (state) { console.error(e); say('That street would not open. Try again in a moment.'); } else fatal(e);
+    if (state) { console.error(e); say('That street would not open. Try again in a moment.'); refresh(); } else fatal(e);
     return false;
   }
 }
@@ -210,7 +220,7 @@ async function visitStreet(center: LngLat, place: string, wish: Wish): Promise<b
     city.rise = 0;
   }
   document.body.classList.toggle('sparse', data.buildings.length < 60);
-  if (data.buildings.length < 25) say(data.buildings.length ? 'Few buildings are mapped here. Add the missing ones.' : 'Nobody has mapped this street yet. Add its buildings.', 7000);
+  if (data.buildings.length < FEW) say(data.buildings.length ? 'Few buildings are mapped here. Add the missing ones.' : 'Nobody has mapped this street yet. Add its buildings.', 7000);
   else if (data.missing) say(`Part of this street is missing: ${data.missing} of the map pieces did not load. Search it again in a moment.`, 9000);
   const s = state!, cell = s.street.stand(to) ?? { x: N / 2, y: N / 2 };
   if (wish.floor) { const f = toCell(s.street.frame, wish.floor); if (inside(f, 45) && metres(f, cell) < FLOOR_MOST + 2) Object.assign(s, { floor: { ...f, r: s.floor.r }, placed: true }); }
@@ -237,7 +247,7 @@ function grounded() {
 function build({ id, data, buildings, made, mesh }: Laid, place: string, size: SpeakerSize, added: Building[] = [], rolling = false) {
   const open = state?.open ?? true, old = rolling ? state : null;
   const street = new Street(data.center, buildings, made);
-  state = { id, data, street, way: new Way(street, data.roads), place, size, added, now: null, reading: null, home: null, quiet: null, open, before: null, after: null, floor: { x: N / 2, y: N / 2, r: FLOOR_R }, placed: false, heading: null, lift: 0, seen: null, names: new Map() };
+  state = { id, data, street, way: new Way(street, data.roads), place, size, added, now: null, reading: null, failed: false, home: null, quiet: null, open, before: null, after: null, floor: { x: N / 2, y: N / 2, r: FLOOR_R }, placed: false, heading: null, lift: 0, seen: null, names: new Map() };
   bias = null;
   let carry: { from: Int32Array; by: Cell } | undefined;
   if (old) {
@@ -280,6 +290,8 @@ const strength = () => SPEAKERS[state!.size].bassAt1m - WINDOW_LOSS.open + (on ?
 function crowd() {
   const s = state;
   if (!s?.seen) return;
+  // The sleeper on the fader marks where the last home drops under the line. Unknown homes have no such place.
+  if (blank()) return fader.crowd([], SLEEP_LIMIT);
   const add = SPEAKERS[s.size].bassAt1m;
   fader.crowd(s.seen.map((l) => l + add - WINDOW_LOSS.open), SLEEP_LIMIT, s.home === null ? null : s.seen[s.home]! + add - WINDOW_LOSS[s.open ? 'open' : 'closed']);
 }
@@ -313,7 +325,14 @@ async function settle(cell: Cell, known: Reading | null, { drop = false, keep = 
   const reading = known ?? (await think(() => thinker.listen(s.id, cell, heading, job.signal)));
   if (reading?.took) solveMs = reading.took;
   if (turnBusy === mine) turnBusy = -1;
-  if (!reading || mine !== turn || state !== s) return;
+  if (mine !== turn || state !== s) return;
+  if (!reading) {
+    // Nobody called this run off, so it failed. What is on screen is only a guess, and it must not pass for an answer.
+    s.failed = true;
+    refresh();
+    crowd();
+    return;
+  }
   s.reading = reading;
   city.correct(kickedAt, reading.arrival);
   if (known) await landed;
@@ -331,6 +350,7 @@ function show(r: Reading, dusk = false): Promise<void> {
   const s = state!;
   r = steady(r);
   s.now = r;
+  s.failed = false;
   const want = r.level.map((l) => l + s.lift), from = s.seen, mine = ++sweep;
   const put = (level: Float32Array) => {
     s.seen = level;
@@ -742,50 +762,77 @@ function watchSpeed(dt: number) {
 
 // ---------- numbers and faces ----------
 
+/** What the numbers on screen rest on. A guess counts once real waves have corrected it, or while the speaker rolls. */
+function basis(): Basis {
+  const s = state!;
+  if (s.failed || !s.now) return 'failed';
+  if (flying || (s.now.rough && !bias && !driving && !dragging)) return 'nothing';
+  return s.now.rough || waking ? 'guess' : 'waves';
+}
+/** Nothing is known about anybody here, so no face and no number may be shown. */
+const blank = () => ['failed', 'nothing'].includes(basis());
+/** The full waves have run for exactly what is on screen. */
+const exact = (s: State) => !!s.reading && s.now === s.reading;
+/** The face for a home: none while the music is on and nobody knows how it sounds in there. */
+const mood = (i: number) => (on && blank() ? null : bandOf(heard(i)).key);
+/** Nobody can be counted where nothing is mapped. Says so, offers to draw the buildings, and is true if that is the case. */
+function unmapped() {
+  if (!state || state.street.scene.buildings.length) return false;
+  say(UNMAPPED, 9000, { label: 'Add a building', act: () => $('draw').click() });
+  return true;
+}
+
 let shownAwake = 0;
 let speaking = 0;
 let counting = 0;
 function refresh() {
   const s = state;
-  if (!s?.now || !s.seen) return;
-  const counts = Object.fromEntries(BANDS.map((b) => [b.key, 0])) as Record<string, number>;
-  s.seen.forEach((l, i) => counts[bandOf(waking && !city.reached(i) ? -99 : roomDb(l)).key]!++);
+  if (!s) return;
+  const unsure = on && blank(), counts = Object.fromEntries(BANDS.map((b) => [b.key, 0])) as Record<string, number>;
+  city.unsure = unsure;
+  if (!unsure) s.seen?.forEach((l, i) => counts[bandOf(waking && !city.reached(i) ? -99 : roomDb(l)).key]!++);
   for (const el of $('mix').children as Iterable<HTMLElement> & HTMLCollection) {
     const n = counts[(el as HTMLElement).dataset['band']!]!;
     (el as HTMLElement).style.flexGrow = `${n}`;
     el.classList.toggle('none', !n);
     el.querySelector('b')!.textContent = `${n}`;
   }
-  countTo(counts['awake']! + counts['shake']!);
+  const awake = counts['awake']! + counts['shake']!, known = knowledge(s.street.scene.buildings.length, on, basis(), awake);
+  const words = known === 'awake' ? `${awake === 1 ? 'building' : 'buildings'}<br>awake` : TALLY[known], plain = words.replace('<br>', ' ');
+  $('mix').dataset['none'] = unsure || known === 'empty' ? plain : '';
+  countTo(awake);
+  $('count').classList.toggle('zero', known === 'off' || known === 'clear');
+  $('count').classList.toggle('blank', known === 'empty' || known === 'lost' || known === 'wait');
+  $('awake-word').innerHTML = words;
+  if (!s.now || !s.seen) return;
   // A quick guess says so, until the full waves have run.
   $('count').classList.toggle('rough', !!s.now.rough);
-  beaten(counts['awake']! + counts['shake']!);
+  // An empty map is not a win.
+  if (known !== 'empty') beaten(awake);
   // Only against the same speaker just as loud. Until then the badge waits.
   if (dare) $('dare').classList.toggle('waits', !fair(dare));
   // Read out once things hold still, not once per frame of the counter.
   clearTimeout(speaking);
-  speaking = window.setTimeout(() => { if (started) $('spoken').textContent = `${counts['awake']! + counts['shake']!} buildings awake. ${on ? `Dance floor about ${Math.round(partyDb())} decibels of bass.` : 'The music is off.'}`; }, 900);
+  speaking = window.setTimeout(() => { if (started) $('spoken').textContent = `${known === 'awake' ? `${awake} ` : ''}${plain.replace(/\.$/, '')}. ${on ? `Dance floor about ${Math.round(partyDb())} decibels of bass.` : 'The music is off.'}`; }, 900);
   document.querySelectorAll<HTMLElement>('[data-size]').forEach((b) => b.setAttribute('aria-pressed', `${b.dataset['size'] === s.size}`));
-  const nobody = !(counts['awake']! + counts['shake']!);
-  $('count').classList.toggle('zero', nobody);
-  $('awake-word').innerHTML = !s.seen.length ? 'No buildings mapped here' : nobody ? 'Everyone is asleep' : `${counts['awake']! + counts['shake']! === 1 ? 'building' : 'buildings'}<br>awake`;
   meter();
   if (s.home === null) return listen();
   const db = heard(s.home);
-  const band = bandOf(db);
+  const band = bandOf(db), key = unsure ? known : band.key;
   const box = $('home');
-  if (box.dataset['band'] !== band.key || box.dataset['on'] !== `${on}`) {
+  if (box.dataset['band'] !== key || box.dataset['on'] !== `${on}`) {
+    const word = unsure ? (known === 'lost' ? 'Could not tell' : 'Working it out…') : on ? band.label : 'Fast asleep';
     box.dataset['on'] = `${on}`;
-    box.dataset['band'] = band.key;
-    $('home-word').textContent = on ? band.label : 'Fast asleep';
-    $('home-says').textContent = ROOM_SAYS[on ? band.key : 'calm'];
-    if (cast.bed) cast.bed.mood = band.key;
-    $('up-mood').innerHTML = `${face(band.key)}<strong>${on ? band.label : 'Fast asleep'}</strong>`;
+    box.dataset['band'] = key;
+    $('home-word').textContent = word;
+    $('home-says').textContent = unsure ? '' : ROOM_SAYS[on ? band.key : 'calm']!;
+    if (cast.bed) cast.bed.mood = mood(s.home);
+    $('up-mood').innerHTML = `${unsure ? '' : face(band.key)}<strong>${word}</strong>`;
   }
   box.classList.toggle('shut', !s.open);
   box.dataset['stack'] = s.size;
-  // Nobody needs rescuing if they are asleep already.
-  $('kinder').hidden = !on || db < SLEEP_LIMIT - 0.05;
+  // Nobody needs rescuing if they are asleep already. While that is unknown, pressing it finds out.
+  $('kinder').hidden = !on || (!unsure && db < SLEEP_LIMIT - 0.05);
   $('window').setAttribute('aria-pressed', `${s.open}`);
   $('window').setAttribute('aria-label', s.open ? 'Window open. Press to shut it.' : 'Window shut. Press to open it.');
   const away = Math.round(metres(s.now.speaker, toCell(s.street.frame, s.street.centres[s.home]!)));
@@ -847,7 +894,7 @@ function visit(i: number, quiet: QuietPlace | null = null) {
   cast.nudge = null;
   cast.coach = false;
   city.pick = i;
-  cast.bed = { at: s.street.centres[i]!, mood: bandOf(heard(i)).key };
+  cast.bed = { at: s.street.centres[i]!, mood: mood(i) };
   cast.play('bed');
   const wasHidden = $('home').hidden || !!leaving;
   leaving?.cancel();
@@ -919,7 +966,7 @@ async function climb() {
   const s = state;
   if (!s || lookout.up) return;
   // No home open? The loudest roof has the best view.
-  if (s.home === null) { const i = s.seen ? s.seen.indexOf(Math.max(...s.seen)) : -1; if (i < 0) return; visit(i); }
+  if (s.home === null) { if (unmapped()) return; const i = s.seen ? s.seen.indexOf(Math.max(...s.seen)) : -1; if (i < 0) return; visit(i); }
   const mine = s.home!;
   if (!on) void power(true);
   steering.release();
@@ -956,7 +1003,7 @@ async function comeDown(ms?: number) {
   cast.signs = true;
   await lookout.down(ms);
   listen();
-  if (s && s === state && s.home !== null) cast.bed = { at: s.street.centres[s.home]!, mood: bandOf(heard(s.home)).key };
+  if (s && s === state && s.home !== null) cast.bed = { at: s.street.centres[s.home]!, mood: mood(s.home) };
 }
 // A mouse click should not leave a button holding the keyboard, or Space would press it again.
 addEventListener('click', (e) => { if (e.detail > 0) (e.target as Element).closest?.('button')?.blur(); });
@@ -995,28 +1042,29 @@ async function letThemSleep(): Promise<boolean> {
     hurried = false;
     if (!seeking) $('save').classList.remove('busy');
   }
+  if (!lookout.away && unmapped()) return false;
   // The street is still working out its waves. However slow the device, a press is never lost.
-  if (state && !state.reading) {
+  if (state && !exact(state)) {
     if (hurried) return false;
     const street = state;
     hurried = true;
     $('save').classList.add('busy');
-    while (state === street && !street.reading && turnBusy !== -1 && !driving && !dragging) await new Promise((r) => setTimeout(r, 100));
+    while (state === street && !exact(street) && turnBusy !== -1 && !driving && !dragging) await new Promise((r) => setTimeout(r, 100));
     // That run failed. Pressing the button is a good reason to try it once more.
-    if (state === street && !street.reading && !driving && !dragging) await settle({ x: Math.round(at.x), y: Math.round(at.y) }, null, { keep: true });
+    if (state === street && !exact(street) && !driving && !dragging) await settle({ x: Math.round(at.x), y: Math.round(at.y) }, null, { keep: true });
     hurried = false;
     if (!seeking) $('save').classList.remove('busy');
     if (state !== street) return false;
   }
   const s = state;
-  if (!s?.reading || driving || dragging || lookout.away) return false;
+  if (!s?.reading || !exact(s) || driving || dragging || lookout.away) return false;
   // Pressing it again calls the search off.
   if (seeking) { callOff(); return false; }
   const home = s.home, buttons = [$<HTMLButtonElement>('kinder'), $<HTMLButtonElement>('save')];
   if (home !== null && $('kinder').hidden) return false;
-  if (home === null && on && !s.street.awake(s.reading, s.size, fader.value + s.lift)) { say('Nobody is awake. Enjoy the party.'); return false; }
   if (!on) await power(true);
-  if (state !== s || !s.reading) return false;
+  if (state !== s || !exact(s)) return false;
+  if (home === null && !s.street.awake(s.reading, s.size, fader.value + s.lift)) { say(allClear(s.street.scene.buildings.length, s.data.missing), 7000); return false; }
   sheet(false);
   forgetAnswer();
   const before = setupNow(), pane = s.open ? 'open' : 'closed', trim = before.bass + before.lift;
@@ -1032,16 +1080,18 @@ async function letThemSleep(): Promise<boolean> {
   clearTimeout(coached);
   frameParty();
   // Every setup the search tries appears on the street, so you watch it think.
-  const found = await think(() => thinker.plan(s.id, s.reading!, { protect: home ?? -1, size: s.size, trim, pane, floor: before.floor, drive: before.lift }, (spot, heading, done, of) => {
+  const answer = await think(async () => ({ plan: await thinker.plan(s.id, s.reading!, { protect: home ?? -1, size: s.size, trim, pane, floor: before.floor, drive: before.lift }, (spot, heading, done, of) => {
     if (job.signal.aborted) return;
     words(metres(spot, before.reading.speaker) < 1 && heading !== null ? 'Aiming' : 'Trying spots', done / of);
     const where = s.street.lngLat(spot), same = cast.ghost && metres(toCell(s.street.frame, cast.ghost), toCell(s.street.frame, where)) < 0.5;
     cast.ghost = where;
     cast.ghostHeading = heading;
     if (!same) cast.play('ghost');
-  }, job.signal));
+  }, job.signal) }));
   if (seeking === job) callOff('done');
-  if (job.signal.reason !== 'done' || state !== s || s.home !== home) return false;
+  // A search that broke down has not shown that this is the kindest place.
+  if (!answer || job.signal.reason !== 'done' || state !== s || s.home !== home) return false;
+  const found = answer.plan;
   let after: Setup;
   if (found) after = { reading: found.reading, floor: found.floor, lift: before.lift + found.lift, bass: Math.max(LOWEST, before.bass - found.down) };
   else if (home !== null) {
@@ -1132,6 +1182,7 @@ async function go(reading: Reading) {
 
 /** The plan as a picture, with a link that dares the next person to wake fewer. */
 async function share() {
+  if (unmapped()) return;
   const s = state;
   if (!s?.reading) return;
   saveLink();
@@ -1356,7 +1407,9 @@ async function betterPlan() {
   const s = state;
   nextDoor = 0;
   if (!s || s.home === null || !on || seeking || s.before) return;
-  if (heard(s.home) < SLEEP_LIMIT) return say('You could sleep through this. They planned it well.', 7000);
+  // The waves may still be on their way on a slow phone. Say nothing about this bedroom until they are in.
+  if (!exact(s)) { if (!s.failed) nextDoor = window.setTimeout(() => void betterPlan(), 1000); return; }
+  if (heard(s.home) < SLEEP_LIMIT) return say('Your bedroom is under the 60 dB line. They planned it well.', 7000);
   say('That is their party in your bedroom. Finding them a better plan…', 5000);
   await letThemSleep();
 }
@@ -1685,6 +1738,7 @@ async function moveTo(where: LngLat) {
   city.hush();
   shownAwake = 0;
   stand(where);
+  refresh();
   cast.play('drop');
   map.triggerRepaint();
   document.body.classList.add('loading');
@@ -1708,6 +1762,7 @@ async function moveTo(where: LngLat) {
     if (mine !== opening) return;
     flying = false;
     stand(toLngLat(state!.street.frame, at));
+    refresh();
     say('The map is not answering. Try again in a moment.');
   } finally {
     if (mine === opening) document.body.classList.remove('loading');

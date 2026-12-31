@@ -1,0 +1,29 @@
+/** Where the numbers on screen come from: full waves, a quick guess, nothing yet, or an engine that gave up. */
+export type Basis = 'waves' | 'guess' | 'nothing' | 'failed';
+export type Known = 'empty' | 'off' | 'lost' | 'wait' | 'clear' | 'awake';
+
+/**
+ * What may be said about a whole street. People are only called asleep with the music off:
+ * the line at 60 dB is an estimate, and a building that is not on the map cannot be counted.
+ */
+export function knowledge(mapped: number, on: boolean, basis: Basis, awake: number): Known {
+  if (!mapped) return 'empty';
+  if (!on) return 'off';
+  if (basis === 'failed') return 'lost';
+  // A guess may count homes, but it is not enough to clear them all.
+  if (basis === 'nothing' || (basis === 'guess' && !awake)) return 'wait';
+  return awake ? 'awake' : 'clear';
+}
+
+/** The dock's words where there is no count. Short lines, because a phone gives them half its width. */
+export const TALLY: Record<Exclude<Known, 'awake'>, string> = {
+  empty: 'No buildings<br>mapped here', off: 'Everyone is asleep', lost: 'Could not count.<br>Move the speaker.',
+  wait: 'Working it out…', clear: 'No building<br>over the line',
+};
+export const UNMAPPED = 'No buildings are mapped here, so I cannot tell who would wake. Add them first.';
+/** Fewer buildings than this and the map is surely missing some. */
+export const FEW = 25;
+/** The answer to "Save their sleep" when there is nobody to save. */
+export const allClear = (mapped: number, missing: number) => (mapped < FEW || missing
+  ? 'No building on this map is over the line, but the map has gaps. I cannot tell about the rest.'
+  : 'No building is over the 60 dB line. That line is an estimate, so some people may still wake.');

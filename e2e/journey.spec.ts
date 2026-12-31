@@ -109,3 +109,78 @@ test('a street searched right after the start opens while the camera is still on
   await landed(page);
   expect(faults).toEqual([]);
 });
+
+/** The map service answers, but nobody has mapped a single building there. */
+const bareMap = async (page: Page) => {
+  await page.route('https://tiles.openfreemap.org/**', (r) => (r.request().url().endsWith('/planet') ? r.fulfill({ json: { tiles: ['https://tiles.openfreemap.org/t/{z}/{x}/{y}.pbf'] } }) : r.fulfill({ body: '' })));
+};
+/** Nothing in the dock may call anybody asleep, and its words stay on the screen. */
+const noSleepers = async (page: Page, words: RegExp) => {
+  await expect(page.locator('#awake-word')).toHaveText(words);
+  await expect(page.locator('#count .face')).toBeHidden();
+  await expect(page.locator('#awake')).toBeHidden();
+  await expect(page.locator('#fader .nap')).toBeHidden();
+  const word = (await page.locator('#awake-word').boundingBox())!, party = (await page.locator('#party').boundingBox())!;
+  expect(word.x).toBeGreaterThanOrEqual(0);
+  expect(word.x + word.width).toBeLessThanOrEqual(party.x);
+  expect(party.x + party.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+};
+
+test('a street without mapped buildings never says that anybody sleeps', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await alone(page);
+  await bareMap(page);
+  await ready(page, '/#at=10.00000,76.00000&place=Bare');
+  await page.locator('#start').click();
+  await noSleepers(page, /^No buildings\s*mapped here$/);
+  await expect(page.locator('#spoken')).toContainText('No buildings mapped here');
+  const toast = page.locator('#toast'), sorry = 'No buildings are mapped here, so I cannot tell who would wake. Add them first.';
+  await page.locator('#more').click();
+  await page.locator('#climb').click();
+  await expect(toast).toContainText(sorry);
+  await page.locator('#share-now').click();
+  await expect(toast).toContainText(sorry);
+  await page.locator('#save').click();
+  await expect(toast).toContainText(sorry);
+  await toast.getByRole('button', { name: 'Add a building' }).click();
+  await expect(page.locator('#drawing')).toBeVisible();
+  await expect(toast).toBeHidden();
+});
+
+test('an engine that fails gives no count and no sleepers, and Save tries again', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.addInitScript(() => {
+    const send = Worker.prototype.postMessage, w = window as unknown as { broken: boolean };
+    w.broken = true;
+    Worker.prototype.postMessage = function (this: Worker, m: { id: number; ask?: string }, ...more: never[]) {
+      if (w.broken && m?.ask === 'listen') setTimeout(() => this.dispatchEvent(new MessageEvent('message', { data: { id: m.id, error: 'made to fail', kind: 'other' } })), 50);
+      else send.call(this, m, ...more);
+    } as never;
+  });
+  await alone(page);
+  await ready(page);
+  await page.locator('#start').click();
+  await noSleepers(page, /^Could not count\.\s*Move the speaker\.$/);
+  await page.locator('#save').click();
+  await expect(page.locator('#toast')).toContainText('The wave engine stumbled');
+  await noSleepers(page, /^Could not count/);
+  await page.evaluate(() => { (window as unknown as { broken: boolean }).broken = false; });
+  await page.locator('#save').click();
+  await expect.poll(() => count(page)).toBeGreaterThan(0);
+  await expect(page.locator('#awake')).toBeVisible();
+});
+
+test('no building over the line is not the same as everyone asleep', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await alone(page);
+  await ready(page);
+  await page.locator('#start').click();
+  await expect.poll(() => count(page)).toBeGreaterThan(0);
+  await page.locator('#fader').press('End');
+  await expect(page.locator('#awake-word')).toHaveText(/^No building\s*over the line$/);
+  await expect(page.locator('#count .face')).toBeVisible();
+  await page.locator('#save').click();
+  await expect(page.locator('#toast')).toContainText('No building is over the 60 dB line. That line is an estimate');
+  await page.locator('#play').click();
+  await expect(page.locator('#awake-word')).toHaveText('Everyone is asleep');
+});
