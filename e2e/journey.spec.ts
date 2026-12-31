@@ -374,6 +374,7 @@ test('an engine that fails gives no count and no sleepers, and Save tries again'
   await ready(page);
   await page.locator('#start').click();
   await noSleepers(page, /^Could not count\.\s*Move the speaker\.$/);
+  await expect(page.locator('#party-db')).toHaveText('–');
   await page.locator('#save').click();
   await expect(page.locator('#toast')).toContainText('The wave engine stumbled');
   await noSleepers(page, /^Could not count/);
@@ -608,4 +609,67 @@ test('"Save party plan" can always be pressed: nothing covers it and a long card
   await page.locator('#kinder').click();
   await expect(page.locator('#answer')).toBeVisible({ timeout: test.info().timeout * 0.4 });
   await reachable('#answer');
+});
+
+/** Puts a hand on the wave engine: "hold" keeps full wave runs waiting until "ok", "fail" makes them break down. */
+const engine = (page: Page, mode: 'ok' | 'hold' | 'fail') => page.evaluate((m) => { (window as unknown as { engine: (m: string) => void }).engine(m); }, mode);
+const steered = (page: Page, first: 'ok' | 'hold' | 'fail') => page.addInitScript((start) => {
+  const send = Worker.prototype.postMessage, held: (() => void)[] = [];
+  let mode = start as string;
+  (window as unknown as { engine: (m: string) => void }).engine = (m) => { mode = m; if (m === 'ok') held.splice(0).forEach((go) => go()); };
+  Worker.prototype.postMessage = function (this: Worker, m: { id: number; ask?: string }, ...more: never[]) {
+    if (m?.ask !== 'listen' || mode === 'ok') send.call(this, m, ...more);
+    else if (mode === 'hold') held.push(() => send.call(this, m, ...more));
+    else setTimeout(() => this.dispatchEvent(new MessageEvent('message', { data: { id: m.id, error: 'made to fail', kind: 'other' } })), 50);
+  } as never;
+}, first);
+
+test('Share waits for the new spot, and never sends the old one when the waves fail', async ({ page }) => {
+  await steered(page, 'ok');
+  await alone(page);
+  await ready(page);
+  await page.locator('#start').click();
+  await expect.poll(() => count(page)).toBe(64);
+  await expect(page.locator('body')).not.toHaveClass(/opening/);
+  await page.evaluate(() => { navigator.clipboard.writeText = async (t) => { (window as unknown as { sent?: string }).sent = t; }; });
+  const sent = () => page.evaluate(() => (window as unknown as { sent?: string }).sent ?? ''), share = page.locator('#share-now');
+  const move = async (key: string) => { await page.keyboard.down(key); await expect(page.locator('body')).toHaveClass(/driving/); await page.waitForTimeout(700); await page.keyboard.up(key); await expect(page.locator('body')).not.toHaveClass(/driving/); };
+  await engine(page, 'hold');
+  await move('ArrowUp');
+  await share.click();
+  await expect(share).toHaveClass(/busy/);
+  await page.waitForTimeout(600);
+  expect(await sent()).toBe('');
+  await engine(page, 'ok');
+  await expect.poll(sent).toContain('http');
+  await expect(share).not.toHaveClass(/busy/);
+  await expect(page.locator('#count')).not.toHaveClass(/rough/);
+  await expect(page.locator('#spoken')).toContainText('buildings awake');
+  const now = await count(page);
+  expect(now).not.toBe(64);
+  expect(await sent()).toContain(`My speaker keeps ${now} buildings awake`);
+  expect(await sent()).toContain(`beat=${now}`);
+  // The next spot cannot be worked out. The count of the last one is not an answer for it.
+  await engine(page, 'fail');
+  await page.evaluate(() => { (window as unknown as { sent?: string }).sent = ''; });
+  await move('ArrowDown');
+  await share.click();
+  await expect(page.locator('#toast')).toContainText('The wave engine stumbled');
+  await expect(share).not.toHaveClass(/busy/);
+  await expect(page.locator('#awake-word')).toHaveText(/^Could not count/);
+  expect(await sent()).toBe('');
+});
+
+test('the dance floor shows no number while the street is still being worked out', async ({ page }) => {
+  await steered(page, 'hold');
+  await alone(page);
+  await ready(page);
+  await page.locator('#start').click();
+  const loud = page.locator('#party-db'), spoken = page.locator('#spoken');
+  await expect(page.locator('#awake-word')).toHaveText('Working it out…');
+  await expect(loud).toHaveText('–');
+  await expect(spoken).toHaveText('Working it out….');
+  await engine(page, 'ok');
+  await expect(loud).toHaveText('95');
+  await expect(spoken).toHaveText('64 buildings awake. Dance floor about 95 decibels of bass.');
 });

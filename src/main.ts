@@ -8,7 +8,7 @@ import { Cast } from './cast';
 import { CityLayer } from './city/layer';
 import { DEMOS, type Found } from './data/places';
 import { clockLine, tonight, type Tonight } from './data/tonight';
-import { NoMap, type QuietPlace, type StreetData } from './data/tiles';
+import { NoMap, TOO_FAR, type QuietPlace, type StreetData } from './data/tiles';
 import { Fader, LOWEST } from './fader';
 import { face } from './faces';
 import { Lookout } from './lookout';
@@ -299,7 +299,7 @@ function showPlan() {
 
 /** The other street never came, so this one carries on. Waves that were called off for the other one run again. */
 function stay(why: unknown) {
-  say(why instanceof NoMap ? `The map is not answering. Try ${DEMOS.map((d) => d.name.split(', ')[0]).join(', ').replace(/, (?=[^,]*$)/, ' or ')}.` : 'That street would not open. Try again in a moment.', 7000);
+  say(why instanceof NoMap ? `The map is not answering. Try ${DEMOS.map((d) => d.name.split(', ')[0]).join(', ').replace(/, (?=[^,]*$)/, ' or ')}.` : (why as Error)?.message === TOO_FAR ? TOO_FAR : 'That street would not open. Try again in a moment.', 7000);
   if (!driving && !dragging && !exact(state!)) void settle({ x: Math.round(at.x), y: Math.round(at.y) }, null, { keep: true });
   refresh();
 }
@@ -883,6 +883,8 @@ function refresh() {
   $('count').classList.toggle('blank', known === 'empty' || known === 'lost' || known === 'wait');
   $('awake-word').innerHTML = words;
   if (!s.now || !s.seen) return;
+  // The dance floor may not show a guess as its answer while the count beside it is still waiting for one.
+  const unsaid = on && (blank() || (!!s.now.rough && known === 'wait'));
   // A quick guess says so, until the full waves have run.
   $('count').classList.toggle('rough', !!s.now.rough);
   // An empty map is not a win.
@@ -891,9 +893,9 @@ function refresh() {
   if (dare) $('dare').classList.toggle('waits', !fair(dare));
   // Read out once things hold still, not once per frame of the counter.
   clearTimeout(speaking);
-  speaking = window.setTimeout(() => { if (started) $('spoken').textContent = `${known === 'awake' ? `${awake} ` : ''}${plain.replace(/\.$/, '')}. ${on ? `Dance floor about ${Math.round(partyDb())} decibels of bass.` : 'The music is off.'}`; }, 900);
+  speaking = window.setTimeout(() => { if (started) $('spoken').textContent = `${known === 'awake' ? `${awake} ` : ''}${plain.replace(/\.$/, '')}. ${unsaid ? '' : on ? `Dance floor about ${Math.round(partyDb())} decibels of bass.` : 'The music is off.'}`.trim(); }, 900);
   document.querySelectorAll<HTMLElement>('[data-size]').forEach((b) => b.setAttribute('aria-pressed', `${b.dataset['size'] === s.size}`));
-  meter();
+  meter(unsaid);
   if (s.home === null) return listen();
   const db = heard(s.home);
   const band = bandOf(db), key = unsure ? known : band.key;
@@ -930,14 +932,15 @@ const ROOM_SAYS: Record<string, string> = {
   awake: 'The person is sitting up in bed, awake. The glass and the picture on the wall shake.', shake: 'The person is wide awake with both hands on their ears. The whole room rattles.',
 };
 
-/** The dance floor's number and its bar. While the speaker rolls nobody dances, so the last number stays. */
-function meter() {
+/** The dance floor's number and its bar, or a dash while nobody knows. While the speaker rolls nobody dances, so the last number stays. */
+function meter(unsaid: boolean) {
   const s = state!;
   if (driving || dragging) return;
   const db = partyDb(), top = SPEAKERS[s.size].bassAt1m - 17;
-  $('party-db').textContent = on ? `${Math.round(db)}` : 'Off';
-  $('party').classList.toggle('off', !on);
-  $('party-bar').style.scale = `${on ? Math.min(1, Math.max(0.03, 1 + (db - top) / 34)) : 0} 1`;
+  $('party-db').textContent = unsaid ? '–' : on ? `${Math.round(db)}` : 'Off';
+  $('party').classList.toggle('off', !on || unsaid);
+  $('party').classList.toggle('rough', on && !!s.now!.rough);
+  $('party-bar').style.scale = `${on && !unsaid ? Math.min(1, Math.max(0.03, 1 + (db - top) / 34)) : 0} 1`;
 }
 
 function countTo(n: number) {
@@ -1109,6 +1112,29 @@ function callOff(why = 'changed') {
   map.triggerRepaint();
 }
 
+/** Buttons that were pressed too early and are waiting for the waves. */
+const early = new Set<HTMLElement>();
+/**
+ * The street, once full waves have run for the party as it stands now and a plan from a link is whole. However
+ * slow the device, a press is never lost. Null if there is no such answer, or if the street has changed.
+ */
+async function workedOut(button: HTMLElement): Promise<State | null> {
+  if (!state || early.has(button)) return null;
+  const done = (s: State) => state === s && exact(s) && !s.expecting && !flying && !driving && !dragging, pause = () => new Promise((r) => setTimeout(r, 100));
+  if (done(state)) return state;
+  early.add(button);
+  button.classList.add('busy');
+  while (flying) await pause();
+  const s = state!, waits = () => state === s && !exact(s) && !driving && !dragging;
+  while (waits() && turnBusy !== -1) await pause();
+  // That run failed. Pressing the button is a good reason to try it once more.
+  if (waits()) await settle({ x: Math.round(at.x), y: Math.round(at.y) }, null, { keep: true });
+  while (state === s && exact(s) && s.expecting) await pause();
+  early.delete(button);
+  if (button !== $('save') || !seeking) button.classList.remove('busy');
+  return done(s) ? s : null;
+}
+
 /** The party as it stands. */
 const setupNow = (): Setup => { const s = state!; return { reading: s.reading!, floor: { ...s.floor }, lift: s.lift, bass: fader.value }; };
 
@@ -1128,32 +1154,10 @@ async function letThemSleep(): Promise<boolean> {
     if (!seeking) $('save').classList.remove('busy');
   }
   if (!lookout.away && unmapped()) return false;
-  // The street is still working out its waves. However slow the device, a press is never lost.
-  if (state && !exact(state)) {
-    if (hurried) return false;
-    const street = state;
-    hurried = true;
-    $('save').classList.add('busy');
-    while (state === street && !exact(street) && turnBusy !== -1 && !driving && !dragging) await new Promise((r) => setTimeout(r, 100));
-    // That run failed. Pressing the button is a good reason to try it once more.
-    if (state === street && !exact(street) && !driving && !dragging) await settle({ x: Math.round(at.x), y: Math.round(at.y) }, null, { keep: true });
-    hurried = false;
-    if (!seeking) $('save').classList.remove('busy');
-    if (state !== street) return false;
-  }
-  const s = state;
-  if (!s?.reading || !exact(s) || driving || dragging || lookout.away) return false;
   // A plan came with the link and is nearly there. That one is the answer.
-  if (s.expecting) {
-    if (hurried) return false;
-    hurried = true;
-    $('save').classList.add('busy');
-    while (state === s && s.expecting) await new Promise((r) => setTimeout(r, 100));
-    hurried = false;
-    if (!seeking) $('save').classList.remove('busy');
-    if (state !== s || !exact(s) || driving || dragging) return false;
-    if (s.before && s.home !== null && s.asked === s.home) return true;
-  }
+  const sent = !!state?.expecting, s = await workedOut($('save'));
+  if (!s?.reading || lookout.away) return false;
+  if (sent && s.before && s.home !== null && s.asked === s.home) return true;
   // Pressing it again calls the search off.
   if (seeking) { callOff(); return false; }
   const home = s.home, buttons = [$<HTMLButtonElement>('kinder'), $<HTMLButtonElement>('save')];
@@ -1299,7 +1303,9 @@ async function go(reading: Reading) {
 /** The plan as a picture, with a link that dares the next person to wake fewer. */
 async function share() {
   if (unmapped()) return;
-  const s = state;
+  if (driving || dragging) return say('Let the speaker stop first. Then share it.');
+  // A plan is worked out already. Anything else has to be counted where the speaker stands now, not where it stood before.
+  const s = state?.after ? state : await workedOut($('share-now'));
   if (!s?.reading) return;
   saveLink();
   const now = setupNow(), best = s.after ?? now, awake = s.street.awake(best.reading, s.size, best.bass + best.lift);
@@ -1310,7 +1316,9 @@ async function share() {
     const blob = await poster({ street: s.street, before: s.before ?? now, after: s.after, home: s.after && s.asked === null ? null : s.home, size: s.size, place: s.place, india: !!clock?.india });
     await send({ file: new File([blob], s.after ? 'party-plan.png' : 'bass-through-my-street.png', { type: 'image/png' }), text, url, done: s.after ? 'Party plan saved and link copied.' : 'Picture saved and link copied.' });
   } catch (e) {
-    if ((e as Error).name !== 'AbortError') { console.warn(e); say('The picture could not be made. Try again.'); }
+    // Phones open their share sheet only right after a press, and the waves may have taken longer than that.
+    if ((e as Error).name === 'NotAllowedError') say('It is ready now. Press Share again.');
+    else if ((e as Error).name !== 'AbortError') { console.warn(e); say('The picture could not be made. Try again.'); }
   }
 }
 const address = (more: { dare?: Dare | null; neighbour?: boolean } = {}) => `${location.origin}${location.pathname}#${linkTo(more)}`;
