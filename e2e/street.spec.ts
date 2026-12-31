@@ -34,6 +34,36 @@ for (const [how, lose] of [
   await expect(page.locator('#save')).toContainText(/Aiming|Trying spots/);
 });
 
+test('nothing in the dock or on the roof is cut off on a phone, at any size of speaker', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await alone(page);
+  await ready(page);
+  await party(page);
+  /** Which words or buttons leave the screen, lie on each other, or are wider than their button. */
+  const cut = async (when: string) => {
+    for (const width of [320, 360, 375, 390, 412, 430]) {
+      await page.setViewportSize({ width, height: width < 380 ? 667 : 844 });
+      expect(await page.evaluate(() => {
+        const seen = ['#awake', '#awake-word', '#party-db', '#party > span', '#save', '#play', '#more', '#up-mood', '#up-back'].map((s) => document.querySelector(s)!).filter((e) => e.checkVisibility());
+        const at = seen.map((e) => { const words = document.createRange(); words.selectNodeContents(e); const a = e.getBoundingClientRect(), b = words.getBoundingClientRect(); return { e, left: Math.min(a.left, b.left), right: Math.max(a.right, b.right), top: a.top, bottom: a.bottom }; });
+        const name = (e: Element) => e.id || e.className || e.parentElement!.id;
+        return [seen.length < 2 ? 'nothing there' : [], at.filter((a) => a.left < 8 || a.right > innerWidth - 8 || a.e.scrollWidth > a.e.clientWidth + 1 && a.e.matches('button')).map((a) => name(a.e)), at.flatMap((a, i) => at.slice(i + 1).filter((b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom).map((b) => `${name(a.e)} on ${name(b.e)}`))].flat().join();
+      }), `${when} at ${width}`).toBe('');
+    }
+  };
+  for (const key of ['1', '2', '3']) {
+    await page.keyboard.press(key);
+    if (key === '3') await expect.poll(() => count(page)).toBeGreaterThan(99);
+    await cut(`size ${key}`);
+  }
+  await page.locator('#play').click();
+  await expect(page.locator('#awake-word')).toHaveText('Everyone is asleep');
+  await cut('music off');
+  await page.keyboard.press('v');
+  await expect(page.locator('#up-back')).toBeVisible();
+  await cut('on a roof');
+});
+
 test('Skip ends the story at once, even while its street is still loading', async ({ page }) => {
   await alone(page);
   // The story plays in Indiranagar, and the map of it takes its time.

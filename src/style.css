@@ -251,7 +251,11 @@ body.story #map .maplibregl-ctrl-bottom-right { top: var(--t); bottom: auto; rig
   body.story.has-home #map .maplibregl-ctrl-bottom-right { right: 366px; } body.next-door:not(.begun) #map .maplibregl-ctrl-bottom-right { bottom: 5px; right: auto; left: 6px; }
   .has-home .fader { right: 398px; bottom: 30px; } :is(.has-home, .has-result) .tools { display: none; } .has-home .unmute { bottom: 14px; left: 30%; } .roof { bottom: 12px; } .sheet { left: auto; right: var(--r); bottom: 8px; width: 400px; border-radius: 22px; max-height: calc(100dvh - 16px); }
 }
-@media (max-width: 374px) { .clock { font-size: 13px; padding-right: 30px; letter-spacing: -.01em; } .count { font-size: 13px; } .count strong { font-size: 50px; } .deck .save { font-size: 18.500px; gap: 6px; } .more-tools { min-width: 58px; } }
+@media (max-width: 374px) { .clock { font-size: 13px; padding-right: 30px; letter-spacing: -.01em; } .deck .save { font-size: 18.500px; gap: 6px; } .more-tools { min-width: 58px; } }
+/* Two numbers of three digits with their words side by side: on a phone they shrink with the screen, or the right one runs off it. */
+@media (max-width: 429px) { .count { font-size: 14px; } .count strong { font-size: 13.2vw; } .tally > .count:is(.zero, .blank) > span { white-space: normal; } .party { flex: none; } .roof { width: max-content; max-width: calc(100vw - 24px); } .mood { min-width: 0; } .mood strong { white-space: normal; } #up-back { flex: none; padding: 0 14px 0 10px; } .up .fader { bottom: 120px; } }
+@media (max-width: 374px) { .count { font-size: 13px; } }
+@media (max-width: 339px) { .count { font-size: 12px; } .count strong { font-size: 38px; } .deck .save { font-size: 16px; padding-inline: 5px; } .deck .save svg { width: 22px; height: 22px; } }
 @media (max-height: 640px) and (max-width: 859px) and (orientation: portrait) { body:not(.begun) h1 { font-size: 56px; } .lede { font-size: 15px; } .start { min-height: 66px; font-size: 34px; } }
 @media (max-height: 640px) and (min-width: 860px) { .begun h1 { font-size: 36px; } .home { width: 340px; } .verdict h2 { font-size: 34px; } body:not(.begun) h1 { font-size: 78px; } .fader { height: 130px; } .result { top: var(--t); max-height: calc(100dvh - var(--t) - var(--foot) - 124px); } .has-result .tools { display: none; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } .snore path { opacity: 1; } }
