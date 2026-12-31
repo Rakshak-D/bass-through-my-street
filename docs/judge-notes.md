@@ -1,6 +1,16 @@
 # Notes for judges
 
-Short answers, in simple English.
+Short answers, in simple English. The results, the limits and the setup are in the [README](../README.md).
+
+## Hard questions
+
+**Who can stand speakers in the middle of a road?** The app does not know who owns a spot or where cars must pass. It only keeps speakers out of buildings. Drag the speaker to where it can really stand. **Save their sleep** then looks for spots around the dance floor, so read its first step with the same care.
+
+**What if the crew treats the wrong box?** If the front box is reversed and delayed instead of the back one, the quiet side points at the dancers. If a system has no delay setting, the aiming step cannot be used: the app has not worked out that case.
+
+**Is this a tool for illegal parties?** It should not be. On Indian streets the clock line gives the 10 pm rule in the evening and at night, and the plan picture repeats it. A plan is not a permission.
+
+**Why one number and not a range?** The count hangs on assumed speakers and windows, so [a table below](#if-the-speakers-are-louder-or-quieter-than-assumed) shows how the result moves when they are up to 6 dB off. "Before" and "after" always use the same assumptions.
 
 ## What is being solved
 
@@ -31,13 +41,47 @@ For the whole street there is no single bedroom to start from, so a quick estima
 
 ## Why 60 dB
 
-The app calls a building awake when bass in the room passes 60 dB with the window open. This is a choice, not a medical fact. People differ, and so do songs. What matters more is that before and after use the same line. If you move the line, or if the speakers are louder than assumed, the counts and the size of the gain change. The Indiranagar DJ plan wakes 56% fewer as assumed, and 45 to 58% fewer when everything is up to 6 dB louder or quieter.
+The app calls a building awake when bass in the room passes 60 dB with the window open. This is a choice, not a medical fact. People differ, and so do songs. What matters more is that before and after use the same line. If you move the line, or if the speakers are louder than assumed, the counts and the size of the gain change.
+
+## If the speakers are louder or quieter than assumed
+
+The Indiranagar DJ plan again, with everything louder or quieter by the same amount. The numbers are buildings awake.
+
+| Louder or quieter than assumed | Before | Save their sleep |
+|---|---|---|
+| −6 dB | 28 | 13 (−54%) |
+| −3 dB | 37 | 19 (−49%) |
+| as assumed | 64 | 28 (−56%) |
+| +3 dB | 85 | 46 (−46%) |
+| +6 dB | 116 | 63 (−46%) |
+
+In steps of 1 dB it stays between 45 and 58% fewer. On the other streets it can be less: the weakest case is the Dadar wedding at +6 dB, with 27% fewer.
 
 ## Why this is not the dB(A) in noise law
 
 Noise limits, such as India's 45 dB(A) at night in residential areas, use A-weighting. That copies how our ears hear quiet sounds, and it takes about 26 dB off a 63 Hz tone. So 60 dB of bass here is roughly 34 dB(A), if nothing else is playing. A dB(A) meter can show a low number while a bedroom window is humming. And from 10 pm to 6 am an outdoor loudspeaker breaks the rule whatever the meter says, unless the state has allowed that night, and then only until midnight. The law also averages over time. This app looks at one kick.
 
 So never compare a number from the app with a legal limit.
+
+## Who can get more bass
+
+A plan may not push a building over the line that was under it. Every building is checked for that, not only the total. A few that were already over the line can get louder. If one gains at least 1 dB, the plan says how many and by how much. Some quiet buildings can get more bass too, but they stay under the line. A plan made for one bedroom can cost the party some loudness, and the card says how much.
+
+## Is the wave engine right?
+
+These checks are about the waves only. They do not prove the count of buildings.
+
+| Check | Expected | Got |
+|---|---|---|
+| Speed of sound across the open grid | 343 m/s | 341.4 m/s |
+| Energy lost when distance doubles (2D) | 3.01 dB | 3.01 dB |
+| Swapping speaker and listener, four real streets | 0 dB change | less than 0.1 dB |
+| The pair in the open, 70 m ahead against 70 m behind | 24.4 dB (formula) | 24.1 dB |
+
+Measured on a laptop's built-in Intel UHD graphics. The first two you can repeat: open **?** in the app and press **Test the wave engine on this device**.
+
+- `npm test`: the logic. Map tiles (each real building counts once, even when a tile edge cuts it), rooftops, the fairness rule, equal dance-floor loudness, search, links and steps.
+- `npm run test:browser`: the real solver in a real browser (cancelling behind, left and right alike, turning, standing next to a wall, overlapping beats, half-precision phones), then the page itself, from the first press to the saved plan.
 
 ## What we do not model
 
@@ -47,7 +91,35 @@ So never compare a number from the app with a legal limit.
 - Low rumble travelling through the ground or the building.
 - Anything OpenStreetMap does not know. Most building heights are guessed: when the map has none, a building counts as about 5 m tall.
 - People. A mapped building counts once, home or shop, if it holds one person or fifty.
+- The edge. Close to the edge of the 538 m square the waves read low.
+
+Two things you see or hear are not to scale. Waves are drawn brighter far away than they really are, but building colours and counts are not. And the listening preview turns the whole song down, while aiming real subwoofers lowers only the bass.
 
 ## Has it been checked outdoors?
 
 Not yet. The wave engine has been checked against theory. The street estimate has not been checked against a street. "Check it for real" in the app is there to do it with one phone: a steady 63 Hz tone, differences between places only, and nothing kept that is less than 10 dB above the background. One steady tone has loud and quiet patches a few steps apart, so expect scatter.
+
+## Everything else in the app
+
+- **Watch the story**: New Year's Eve on a saved street in about 40 seconds, run live by the same engine.
+- Drive the speaker with the keys, a thumb pad, or by dragging. New streets load as you go. The dance floor can be dragged too.
+- Play your own song, or pick Baraat, Club or Garba.
+- Search about 30,000 built-in places, streets and landmarks online, wedding halls near you, or your location.
+- Draw a building that the map is missing.
+- Dare a friend to wake fewer buildings with the same speakers.
+- The street's real clock and temperature. On Indian streets it also shows the 10 pm rule for outdoor speakers.
+- Four Indian streets are saved with the app, so they open even when the map service is down.
+
+| Key | Does |
+|---|---|
+| Arrows or WASD | Move the speaker |
+| Q, E | Turn the view |
+| 1, 2, 3 | House speaker, DJ speakers, wedding stack |
+| Space | Speaker on or off |
+| - and = | Less or more bass |
+| K | Save their sleep |
+| O | Open or shut the window |
+| V | Up on their roof, and back down |
+| Esc | Leave |
+
+`npm run places` refreshes the saved streets. `scripts/make-places.mjs` rebuilds the search list from GeoNames files.
