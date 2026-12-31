@@ -39,7 +39,7 @@ test('drop the bass, save their sleep, compare, and share it', async ({ page }) 
   expect(faults).toEqual([]);
 });
 
-test('a plan for the whole street outlives a look into a bedroom', async ({ page }) => {
+test('a plan for the whole street outlives a look into a bedroom', { tag: '@heavy' }, async ({ page }) => {
   test.slow();
   const faults: string[] = [];
   page.on('pageerror', (e) => faults.push(e.message));
@@ -95,7 +95,7 @@ test('a plan for the whole street outlives a look into a bedroom', async ({ page
   expect(faults).toEqual([]);
 });
 
-test('an answer for one bedroom takes the place of the plan for the street', async ({ page }) => {
+test('an answer for one bedroom takes the place of the plan for the street', { tag: '@heavy' }, async ({ page }) => {
   test.slow();
   await alone(page);
   await ready(page);
@@ -135,7 +135,7 @@ const shared = async (page: Page, press: string) => {
   return page.evaluate(() => (window as unknown as { sent: string }).sent.match(/http\S+/)![0]);
 };
 
-test('a plan link opens the finished plan, and a neighbour hears that plan', async ({ page }) => {
+test('a plan link opens the finished plan, and a neighbour hears that plan', { tag: '@heavy' }, async ({ page }) => {
   test.slow();
   await alone(page);
   // The slider is already down, which is what a crew would never guess.
@@ -194,7 +194,7 @@ test('a plan link opens the finished plan, and a neighbour hears that plan', asy
   await neighbour.context().close();
 });
 
-test('a plan for one bedroom opens in that bedroom', async ({ page }) => {
+test('a plan for one bedroom opens in that bedroom', { tag: '@heavy' }, async ({ page }) => {
   test.slow();
   await alone(page);
   await ready(page);
@@ -216,7 +216,7 @@ test('a plan for one bedroom opens in that bedroom', async ({ page }) => {
   await theirs.context().close();
 });
 
-test('a plan for one bedroom stays in its link when the party moved far, and after a reload', async ({ page }) => {
+test('a plan for one bedroom stays in its link when the party moved far, and after a reload', { tag: '@heavy' }, async ({ page }) => {
   await alone(page);
   // The old dance floor is 50 m from where the speakers stand now.
   await ready(page, '/#at=12.9719,77.6412&place=Indiranagar,+Bengaluru&speaker=12.9722513,77.641171&size=dj&bass=-0.824&floor=12.97216545,77.641183743&face=147.5&lift=1.785&home=12.9717468,77.6414993&was=12,56,,0,0&window=shut');
@@ -290,7 +290,7 @@ test('the story can be skipped, and a broken link still opens a street', async (
   await expect.poll(() => count(page)).toBeGreaterThan(0);
 });
 
-test('a location that arrives during the story changes nothing, and says so afterwards', async ({ page }) => {
+test('a location that arrives during the story changes nothing, and says so afterwards', { tag: '@heavy' }, async ({ page }) => {
   test.slow();
   const faults: string[] = [];
   page.on('pageerror', (e) => faults.push(e.message));
@@ -583,7 +583,7 @@ test('the search services get what the help says they get', async ({ page }) => 
   expect(asked.slice(3)).toEqual(['photon halls 12.97,77.64']);
 });
 
-test('one bedroom gets one verdict, for the window as it is, and more help while somebody still stirs', async ({ page }) => {
+test('one bedroom gets one verdict, for the window as it is, and more help while somebody still stirs', { tag: '@heavy' }, async ({ page }) => {
   test.slow();
   await page.setViewportSize({ width: 1440, height: 900 });
   await alone(page);
@@ -620,7 +620,7 @@ test('one bedroom gets one verdict, for the window as it is, and more help while
   await expect(kinder).toBeHidden();
 });
 
-test('"Save party plan" can always be pressed: nothing covers it and a long card scrolls, on laptops and phones', async ({ page }) => {
+test('"Save party plan" can always be pressed: nothing covers it and a long card scrolls, on laptops and phones', { tag: '@heavy' }, async ({ page }) => {
   test.slow();
   await page.setViewportSize({ width: 1440, height: 900 });
   await alone(page);
@@ -671,7 +671,7 @@ const steered = (page: Page, first: 'ok' | 'hold' | 'fail') => page.addInitScrip
   } as never;
 }, first);
 
-test('Share waits for the new spot, and never sends the old one when the waves fail', async ({ page }) => {
+test('Share waits for the new spot, and never sends the old one when the waves fail', { tag: '@heavy' }, async ({ page }) => {
   await steered(page, 'ok');
   await alone(page);
   await ready(page);
@@ -707,7 +707,7 @@ test('Share waits for the new spot, and never sends the old one when the waves f
   expect(await sent()).toBe('');
 });
 
-test('the dance floor shows no number while the street is still being worked out', async ({ page }) => {
+test('the dance floor shows no number while the street is still being worked out', { tag: '@heavy' }, async ({ page }) => {
   await steered(page, 'hold');
   await alone(page);
   await ready(page);
@@ -721,7 +721,7 @@ test('the dance floor shows no number while the street is still being worked out
   await expect(spoken).toHaveText('64 buildings awake. Dance floor about 95 decibels of bass.');
 });
 
-test('a plan survives the size that is on already, a real check, and waves that fail when its link opens', async ({ page }) => {
+test('a plan survives the size that is on already, a real check, and waves that fail when its link opens', { tag: '@heavy' }, async ({ page }) => {
   test.slow();
   await steered(page, 'ok');
   await alone(page);
@@ -765,7 +765,7 @@ test('a plan survives the size that is on already, a real check, and waves that 
   expect(await card.innerText()).toBe(`This is the party plan you were sent.\n\n${told}`);
 });
 
-test('the map credit can be read on the opening screen, in the story and on a roof, and lies on nothing else', async ({ page }) => {
+test('the map credit can be read on the opening screen, in the story and on a roof, and lies on nothing else', { tag: '@heavy' }, async ({ page }) => {
   test.slow();
   await alone(page);
   await page.setViewportSize({ width: 390, height: 844 });

@@ -31,23 +31,18 @@ jobs:
       matrix:
         include:
           - { part: waves, name: waves, share: 1/1 }
-          - { part: journey, name: journey-1, share: 1/17 }
-          - { part: journey, name: journey-2, share: 2/17 }
-          - { part: journey, name: journey-3, share: 3/17 }
-          - { part: journey, name: journey-4, share: 4/17 }
-          - { part: journey, name: journey-5, share: 5/17 }
-          - { part: journey, name: journey-6, share: 6/17 }
-          - { part: journey, name: journey-7, share: 7/17 }
-          - { part: journey, name: journey-8, share: 8/17 }
-          - { part: journey, name: journey-9, share: 9/17 }
-          - { part: journey, name: journey-10, share: 10/17 }
-          - { part: journey, name: journey-11, share: 11/17 }
-          - { part: journey, name: journey-12, share: 12/17 }
-          - { part: journey, name: journey-13, share: 13/17 }
-          - { part: journey, name: journey-14, share: 14/17 }
-          - { part: journey, name: journey-15, share: 15/17 }
-          - { part: journey, name: journey-16, share: 16/17 }
-          - { part: journey, name: journey-17, share: 17/17 }
+          - { part: journey, name: journey-1, share: 1/12 }
+          - { part: journey, name: journey-2, share: 2/12 }
+          - { part: journey, name: journey-3, share: 3/12 }
+          - { part: journey, name: journey-4, share: 4/12 }
+          - { part: journey, name: journey-5, share: 5/12 }
+          - { part: journey, name: journey-6, share: 6/12 }
+          - { part: journey, name: journey-7, share: 7/12 }
+          - { part: journey, name: journey-8, share: 8/12 }
+          - { part: journey, name: journey-9, share: 9/12 }
+          - { part: journey, name: journey-10, share: 10/12 }
+          - { part: journey, name: journey-11, share: 11/12 }
+          - { part: journey, name: journey-12, share: 12/12 }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

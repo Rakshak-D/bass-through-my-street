@@ -67,7 +67,7 @@ With "Save their sleep" the dance-floor average stayed within 0.2 dB, and the sp
 ## What is checked
 
 - **The waves: yes, against theory.** The pair is 24.1 dB weaker behind than in front, and the formula says 24.4. [All checks](docs/judge-notes.md#is-the-wave-engine-right), two of which you can repeat in the app under **?**.
-- **The code: yes.** Logic and browser tests run on every push to main and on every pull request.
+- **The code: yes.** Logic tests and most browser tests run on every push to main and on every pull request. The heaviest browser tests need a real graphics card, so they run with `npm run test:browser` on a computer that has one.
 - **The count on a real street: not yet.** The app has a tool for it: **More**, then **Check it for real**. Results will go here, misses included.
 
 ## Limits

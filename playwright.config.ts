@@ -12,6 +12,8 @@ export default defineConfig({
   workers: 1,
   retries: 0,
   forbidOnly: !!process.env.CI,
+  // Several plans in one test take too long where there is no graphics card. These run on a real computer.
+  grepInvert: software ? /@heavy/ : undefined,
   reporter: process.env.CI ? [['github'], ['html', { open: 'never' }]] : 'list',
   use: {
     trace: 'retain-on-failure',
