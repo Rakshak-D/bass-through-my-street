@@ -571,3 +571,41 @@ test('one bedroom gets one verdict, for the window as it is, and more help while
   await expect(answer).toContainText(/For this bedroom the party gives up [\d.]+ dB on the dance floor\./);
   await expect(kinder).toBeHidden();
 });
+
+test('"Save party plan" can always be pressed: nothing covers it and a long card scrolls, on laptops and phones', async ({ page }) => {
+  test.slow();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await alone(page);
+  await ready(page);
+  await page.locator('#start').click();
+  await expect.poll(() => count(page)).toBeGreaterThan(0);
+  await expect(page.locator('body')).not.toHaveClass(/opening/);
+  const reachable = async (card: string) => {
+    const keep = page.locator(`${card} .keep`);
+    // The longest message there is, because it lies on top of everything.
+    await page.locator('#toast').evaluate((t) => { t.hidden = false; t.textContent = 'No buildings are mapped here, so I cannot tell who would wake. Add them first. '.repeat(2); });
+    for (const [width, height] of [[1440, 900], [1366, 768], [1366, 657], [1366, 633], [1280, 720], [1024, 600], [844, 390], [768, 1024], [390, 844], [360, 640]] as const) {
+      await page.setViewportSize({ width, height });
+      // What the eye sees at the middle and near the corners, without scrolling first.
+      await expect.poll(() => keep.evaluate((b) => { const r = b.getBoundingClientRect(); return [[0.5, 0.5], [0.05, 0.15], [0.95, 0.15], [0.05, 0.85], [0.95, 0.85]].map(([x, y]) => { const e = document.elementFromPoint(r.x + r.width * x!, r.y + r.height * y!); return b.contains(e) ? 'button' : e?.closest('[id]')?.id ?? 'off the screen'; }).join(); }), { message: `${card} at ${width}x${height}`, timeout: 5000 }).toBe('button,button,button,button,button');
+      // Whatever is too long scrolls, so the last step can be read above the buttons.
+      const spot = await page.evaluate((s) => { const box = document.querySelector(s)!, el = box.closest<HTMLElement>('.home, .result')!; el.scrollTop = el.scrollHeight; const l = box.querySelector('.steps li:last-child')!.getBoundingClientRect(), a = box.querySelector('.acts')!.getBoundingClientRect(), r = el.getBoundingClientRect(), hidden = Math.max(l.bottom - a.top, r.top - l.top, -r.top, r.bottom - innerHeight); el.scrollTop = 0; return hidden; }, card);
+      expect(spot, `${card} at ${width}x${height}`).toBeLessThanOrEqual(1);
+    }
+    // Under a resting mouse it stays as solid as before. Half see-through it looked switched off.
+    await keep.hover();
+    await expect.poll(() => keep.evaluate((b) => getComputedStyle(b).backgroundColor)).toMatch(/^rgb\(/);
+    const picture = page.waitForEvent('download');
+    await keep.click();
+    expect((await picture).suggestedFilename()).toBe('party-plan.png');
+    await page.setViewportSize({ width: 1440, height: 900 });
+  };
+  await page.locator('#save').click();
+  await expect(page.locator('#result')).toBeVisible({ timeout: test.info().timeout * 0.4 });
+  await reachable('#result');
+  await page.keyboard.press('v');
+  await page.locator('#up-back').click();
+  await page.locator('#kinder').click();
+  await expect(page.locator('#answer')).toBeVisible({ timeout: test.info().timeout * 0.4 });
+  await reachable('#answer');
+});
