@@ -1,6 +1,6 @@
 import { buildCity, type Mesh } from '../city/mesh';
 import { loadStreet, type StreetData } from '../data/tiles';
-import type { Cell, LngLat } from './geo';
+import { linkable, type Cell, type LngLat } from './geo';
 import type { Building } from './raster';
 import type { Heading } from './rig';
 import { Stopped, WaveSolver } from './solver';
@@ -47,7 +47,8 @@ export class Engine {
   private playing = 0;
 
   /** The same place asked for twice, such as once ahead of time, is only built once. */
-  async load(center: LngLat): Promise<Laid> {
+  async load(where: LngLat): Promise<Laid> {
+    const center = linkable(where);
     const key = center.map((v) => v.toFixed(6)).join();
     const known = this.laying.get(key);
     if (known) {

@@ -10,6 +10,29 @@ const setup = (x: number, y: number, heading: number | null, lift = 0, bass = 0,
 describe('links', () => {
   const full: Shared = { center: [77.6412, 12.9719], place: 'Indiranagar, Bengaluru', speaker: [77.6413, 12.9718], home: [77.642, 12.972], size: 'dj', bass: -6.5, heading: 157.5, floor: [77.6414, 12.9717], lift: 1.2, neighbour: true, dare: { beat: 41, size: 'dj', bass: -3 } };
   it('carry a whole party there and back', () => expect(readShared(`#${writeShared(full)}`)).toEqual(full));
+  it('carry the party before a plan, with and without a dance floor put there by hand', () => {
+    const plan: Shared = { ...full, home: undefined, neighbour: false, dare: null, was: { by: { x: -26, y: 9 }, heading: null, lift: 0, bass: -8 } };
+    expect(readShared(writeShared(plan))).toEqual(plan);
+    const again: Shared = { ...plan, was: { by: { x: 0, y: 0 }, floor: { x: 3.125, y: -14 }, heading: 157.25, lift: 0.561, bass: -8 } };
+    expect(readShared(writeShared(again))).toEqual(again);
+    // A chat message has to hold it.
+    expect(writeShared(plan)).not.toContain('%2C');
+    expect(writeShared(plan).length).toBeLessThan(180);
+  });
+  it('from before today still open', () => {
+    expect(readShared('#at=12.97190%2C77.64120&place=Indiranagar%2C+Bengaluru&speaker=12.97174%2C77.64126&size=dj&bass=-3.0&floor=12.97181%2C77.64127&face=2.5&lift=0.6&beat=30&with=dj%2C-3.0')).toEqual({
+      center: [77.6412, 12.9719], place: 'Indiranagar, Bengaluru', speaker: [77.64126, 12.97174], home: undefined, size: 'dj', bass: -3, heading: 2.5, floor: [77.64127, 12.97181], lift: 0.6, neighbour: false, dare: { beat: 30, size: 'dj', bass: -3 },
+    });
+  });
+  it('drop a broken or hostile party before the plan', () => {
+    const was = (text: string, more = '') => readShared(`at=12.9,77.6${more}&was=${text}`)!.was;
+    for (const bad of ['', '1', '1,2', 'x,2,,0,0', '1,,,0,0', '9999,0,,0,0', '1,-1e99,,0,0', '1,2,,0,0,5', '1,2,,0,0,NaN,4', '1,2,,0,0,4,Infinity', '1,2,3,4,5,6,7,8']) expect(was(bad)).toBeUndefined();
+    expect(was('1.4,-2,-90,1e9,900')).toEqual({ by: { x: 1, y: -2 }, heading: 270, lift: 8, bass: 0 });
+    expect(was('1,2,zz,x,')).toEqual({ by: { x: 1, y: 2 }, heading: null, lift: 0, bass: 0 });
+    expect(was('1,2,90,0,0', '&size=party')!.heading).toBeNull();
+    // A neighbour gets the sound, not the instructions.
+    expect(was('1,2,,0,0', '&home=12.9,77.6&view=neighbour')).toBeUndefined();
+  });
   it('never believe a hand-written one', () => {
     expect(readShared('')).toBeNull();
     expect(readShared('at=abc,def')).toBeNull();

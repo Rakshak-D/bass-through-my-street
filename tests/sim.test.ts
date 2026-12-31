@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { CELL, N, makeFrame, metres, toCell, toLngLat, type LngLat } from '../src/sim/geo';
+import { readShared, writeShared } from '../src/link';
+import { CELL, N, linkable, makeFrame, metres, toCell, toLngLat, type LngLat } from '../src/sim/geo';
 import { facades, nearestOpen, rasterise, shapes } from '../src/sim/raster';
 import { bothRoutes, relativeLevel, rooftopLoss, streetLoss } from '../src/sim/level';
 import { CITY_M, assemble, tilesAround } from '../src/data/tiles';
@@ -174,6 +175,28 @@ describe('real map tiles', () => {
     const near = street.guess({ x: 384, y: 384 }), far = street.guess({ x: 80, y: 80 });
     const middle = street.nearestBuilding(center)!;
     expect(near.level[middle]!).toBeGreaterThan(far.level[middle]! + 10);
+  });
+});
+
+describe('a place in a link', () => {
+  const load = (c: LngLat) => assemble(c, tilesAround(c, CITY_M).map(({ x, y }) => ({ x, y, bytes: new Uint8Array(readFileSync(`public/tiles/${x}-${y}.bin`)) })));
+  // The saved streets, and one whose middle has more digits than a link carries.
+  for (const c of [...DEMOS.map((d) => d.center), linkable([72.84051234567, 19.02249876543])]) it(`finds the same cell, dance floor and bedroom around ${c}`, () => {
+    const sender = new Street(c, load(c).buildings);
+    let cells = 0;
+    for (let y = 45; y < N - 45; y += 7) for (let x = 45 + (y % 5); x < N - 45; x += 11) {
+      if (!sender.clear(x, y)) continue;
+      cells++;
+      const floor = { x: x + 7.123456, y: y - 11.654321 };
+      const got = readShared(writeShared({ center: c, place: 'x', speaker: sender.lngLat({ x, y }), floor: toLngLat(sender.frame, floor), bass: 0, heading: null, lift: 0, neighbour: false, dare: null }))!;
+      expect(got.center).toEqual(c);
+      if (cells % 40 === 1) expect(sender.linked(got.speaker!)).toEqual({ x, y });
+      const there = toCell(sender.frame, got.speaker!), f = toCell(sender.frame, got.floor!);
+      expect([Math.floor(there.x), Math.floor(there.y)]).toEqual([x, y]);
+      expect(metres(f, floor)).toBeLessThan(0.0005);
+    }
+    expect(cells).toBeGreaterThan(1000);
+    sender.centres.forEach((home, i) => expect(sender.linkedHome(readShared(writeShared({ center: c, place: 'x', home, bass: 0, heading: null, lift: 0, neighbour: true, dare: null }))!.home!)).toBe(i));
   });
 });
 

@@ -28,6 +28,12 @@ export function toLngLat(f: Frame, { x, y }: Cell): LngLat {
   return [f.center[0] + ((x - N / 2) * CELL) / f.kx, f.center[1] - ((y - N / 2) * CELL) / f.ky];
 }
 
+/**
+ * A place as a link can carry it: seven decimals, about a centimetre. Streets are laid out around such a
+ * place, so whoever opens the link gets the very same squares.
+ */
+export const linkable = ([lng, lat]: LngLat): LngLat => [Number(lng.toFixed(7)), Number(lat.toFixed(7))];
+
 export const metres = (a: Cell, b: Cell) => Math.hypot(a.x - b.x, a.y - b.y) * CELL;
 export const inside = (c: Cell, margin = 0) =>
   c.x >= margin && c.y >= margin && c.x < N - margin && c.y < N - margin;

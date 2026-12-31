@@ -119,6 +119,138 @@ test('an answer for one bedroom takes the place of the plan for the street', asy
   await expect(card).toBeHidden();
 });
 
+/** Another person on another device opens this address. */
+const elsewhere = async (page: Page, url: string) => {
+  const context = await page.context().browser()!.newContext({ viewport: page.viewportSize() }), other = await context.newPage();
+  await alone(other, new URL(url).hostname);
+  await ready(other, url);
+  return other;
+};
+/** What the share button puts in the chat, without the words around it. */
+const shared = async (page: Page, press: string) => {
+  await page.evaluate(() => { navigator.clipboard.writeText = async (t) => { (window as unknown as { sent: string }).sent = t; }; });
+  await page.locator(press).click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { sent?: string }).sent)).toContain('http');
+  return page.evaluate(() => (window as unknown as { sent: string }).sent.match(/http\S+/)![0]);
+};
+
+test('a plan link opens the finished plan, and a neighbour hears that plan', async ({ page }) => {
+  test.slow();
+  await alone(page);
+  // The slider is already down, which is what a crew would never guess.
+  await ready(page, '/#at=19.0225,72.8405&place=Dadar&size=dj&bass=-8');
+  await page.locator('#start').click();
+  await expect.poll(() => count(page)).toBeGreaterThan(0);
+  await page.locator('#save').click();
+  const card = page.locator('#result');
+  await expect(card).toBeVisible({ timeout: test.info().timeout * 0.4 });
+  const told = await card.innerText(), [before, after] = told.match(/\d+/g)!.map(Number), floor = await page.locator('#party-db').textContent();
+  expect(told).toMatch(/Set the bass [\d.]+ dB below full volume\./);
+  // Looking at the party before the plan does not change what is sent.
+  await card.getByRole('button', { name: 'Before' }).click();
+  await expect.poll(() => count(page)).toBe(before);
+  const url = await shared(page, '#share-now');
+  expect(url.length).toBeLessThan(200);
+
+  const theirs = await elsewhere(page, url), plan = theirs.locator('#result');
+  await expect(theirs.locator('.lede')).toHaveText('This is the party plan you were sent.');
+  await theirs.getByRole('button', { name: 'See the plan' }).click();
+  await expect(plan).toBeVisible();
+  expect(await plan.innerText()).toBe(`This is the party plan you were sent.\n\n${told}`);
+  await expect.poll(() => count(theirs)).toBe(after);
+  await expect(theirs.locator('#party-db')).toHaveText(floor!);
+  await plan.getByRole('button', { name: 'Before' }).click();
+  await expect.poll(() => count(theirs)).toBe(before);
+  await plan.getByRole('button', { name: 'After' }).click();
+  await expect.poll(() => count(theirs)).toBe(after);
+  const picture = theirs.waitForEvent('download');
+  await plan.getByRole('button', { name: 'Save party plan' }).click();
+  expect((await picture).suggestedFilename()).toBe('party-plan.png');
+  // Passed on, it is still the same link. A reload is still the same plan.
+  expect(await shared(theirs, '#share-now')).toBe(url);
+  await theirs.reload();
+  await theirs.getByRole('button', { name: 'See the plan' }).click();
+  await expect(plan).toContainText(told.split('\n').at(-6)!);
+  await theirs.context().close();
+
+  // The loudest bedroom, while "Before" is still playing here.
+  await page.keyboard.press('v');
+  await page.locator('#up-back').click();
+  const [street, away] = (await page.locator('#home-where').textContent())!.split(', ');
+  const door = await shared(page, '#tell');
+  expect(door).toContain('view=neighbour');
+  expect(door).not.toContain('was=');
+  await page.locator('#home-close').click();
+  await card.getByRole('button', { name: 'After' }).click();
+  await expect.poll(() => count(page)).toBe(after);
+  const neighbour = await elsewhere(page, door);
+  await neighbour.locator('#start').click();
+  await expect.poll(() => count(neighbour)).toBe(after);
+  await expect(neighbour.locator('#party-db')).toHaveText(floor!);
+  // The same bedroom, but the speakers stand where the plan puts them.
+  await expect(neighbour.locator('#home-where')).toContainText(street!);
+  await expect(neighbour.locator('#home-where')).not.toContainText(away!);
+  await neighbour.context().close();
+});
+
+test('a plan for one bedroom opens in that bedroom', async ({ page }) => {
+  test.slow();
+  await alone(page);
+  await ready(page);
+  await page.locator('#start').click();
+  await expect.poll(() => count(page)).toBeGreaterThan(0);
+  await expect(page.locator('body')).not.toHaveClass(/opening/);
+  await page.locator('#home').waitFor({ state: 'attached' });
+  await page.keyboard.press('v');
+  await page.locator('#up-back').click();
+  await page.locator('#kinder').click();
+  const answer = page.locator('#answer');
+  await expect(answer).toBeVisible({ timeout: test.info().timeout * 0.6 });
+  const told = await answer.innerText(), where = await page.locator('#home-where').textContent();
+  const theirs = await elsewhere(page, await shared(page, '#share-now'));
+  await theirs.locator('#start').click();
+  await expect(theirs.locator('#answer')).toBeVisible();
+  expect(await theirs.locator('#answer').innerText()).toBe(`This is the party plan you were sent.\n\n${told}`);
+  await expect(theirs.locator('#home-where')).toHaveText(where!);
+  await theirs.context().close();
+});
+
+test('a dare is won by doing something, not by pressing play', async ({ page }) => {
+  test.slow();
+  await alone(page);
+  // From before places had seven decimals. The street has 64 awake, so 70 is beaten as it stands.
+  await ready(page, '/#at=12.97190%2C77.64120&place=Indiranagar&size=dj&beat=70&with=dj%2C0.0');
+  await page.locator('#start').click();
+  const dare = page.locator('#dare');
+  await expect(dare).toHaveText('Beat 70');
+  await expect.poll(() => count(page)).toBe(64);
+  // A hair less bass is not a better party either.
+  await page.locator('#fader').press('ArrowDown');
+  await page.locator('#fader').press('ArrowUp');
+  await expect.poll(() => count(page)).toBe(64);
+  await expect(page.locator('#spoken')).toContainText('64 buildings awake');
+  await expect(dare).toHaveText('Beat 70');
+  await page.locator('#save').click();
+  await expect(page.locator('#result')).toBeVisible({ timeout: test.info().timeout * 0.6 });
+  await expect(dare).toHaveText('30 is yours');
+});
+
+test('a link with nonsense for a plan opens the party in it', async ({ page }) => {
+  const faults: string[] = [];
+  page.on('pageerror', (e) => faults.push(e.message));
+  await alone(page);
+  // A place far outside, one inside a building, and a dance floor that got much less than the link claims.
+  for (const was of ['700,700,,0,0', '40,0,,0,0', '0,0,,8,0']) {
+    await page.goto('about:blank');
+    await ready(page, `/#at=12.9719,77.6412&place=Indiranagar&speaker=12.9717386,77.6412613&size=dj&face=2.518&lift=0.614&was=${was}`);
+    await page.locator('#start').click();
+    await expect.poll(() => count(page)).toBe(30);
+    await expect(page.locator('#spoken')).toContainText('30 buildings awake');
+    await expect(page.locator('#result')).toBeHidden();
+  }
+  expect(faults).toEqual([]);
+});
+
 test('a phone that refuses sound still shows the party, and says so', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 640 });
   await page.addInitScript(() => { AudioContext.prototype.resume = () => new Promise(() => {}); Object.defineProperty(AudioContext.prototype, 'state', { get: () => 'suspended' }); });

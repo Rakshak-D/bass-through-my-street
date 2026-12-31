@@ -131,6 +131,18 @@ export class Street {
     return inside(c, 40) ? nearestOpen(this.scene, c.x, c.y) : null;
   }
 
+  /** The cell a link means. A link holds the middle of its cell, and `stand` would round that up to the next one. */
+  linked(at: LngLat): Cell | null {
+    const c = toCell(this.frame, at);
+    return inside(c, 40) ? nearestOpen(this.scene, Math.floor(c.x), Math.floor(c.y)) : null;
+  }
+
+  /** The home a link means: the one with its middle right there. A few middles lie inside the building next door. */
+  linkedHome(at: LngLat): number | null {
+    const c = toCell(this.frame, at), i = this.middles.findIndex((m) => metres(m, c) < 0.03);
+    return i < 0 ? this.nearestBuilding(at) : i;
+  }
+
   lngLat(c: Cell) {
     return toLngLat(this.frame, { x: c.x + 0.5, y: c.y + 0.5 });
   }

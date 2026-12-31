@@ -17,7 +17,7 @@ import { Steering } from './pad';
 import { Pin, pinsOn } from './pins';
 import { screen } from './screen';
 import { Search } from './search';
-import { readShared, writeShared, type Dare } from './link';
+import { readShared, writeShared, type Dare, type Was } from './link';
 import { poster } from './share';
 import { CELL, N, inside, metres, toCell, toLngLat, type Cell, type LngLat } from './sim/geo';
 import { BANDS, SLEEP_LIMIT, SPEAKERS, WINDOW_LOSS, bandOf, inRoom, type SpeakerSize } from './sim/loudness';
@@ -60,6 +60,8 @@ interface State {
   asked: number | null;
   /** Which of the two is on the street now, and whether the card is wanted once no home is open. */
   shown: 'before' | 'after'; card: boolean;
+  /** This plan came in a link from somebody else, and whether a plan from a link is still being worked out. */
+  sent: boolean; expecting: boolean;
   /** Where people dance, and whether somebody put it there by hand. */
   floor: Floor; placed: boolean;
   /** Which way a pair of subwoofers faces, and the extra drive that keeps the dance floor as loud as before. */
@@ -104,6 +106,8 @@ function say(text: string, ms = 4500, offer?: { label: string; act: () => void }
 }
 
 const link = readShared(location.hash);
+/** Every address this page writes says whether its plan came from somebody else, so a reload never calls your own plan a gift. */
+const gift = (history.state as { sent?: boolean } | null)?.sent !== false;
 if (link || calmMotion) document.body.classList.remove('opening');
 const first = link?.center ?? DEMOS[0]!.center;
 const map = ((fence: (p: LngLat) => LngLat) => { try { return createMap(first, fence); } catch (e) { fatal(e); throw e; } })((p) => {
@@ -162,7 +166,7 @@ async function open(center: LngLat, place: string, wish: Wish = {}): Promise<boo
     return false;
   }
 }
-type Wish = { speaker?: LngLat; home?: LngLat; size?: SpeakerSize; dare?: Dare | null; heading?: Heading; floor?: LngLat; lift?: number };
+type Wish = { speaker?: LngLat; home?: LngLat; size?: SpeakerSize; dare?: Dare | null; heading?: Heading; floor?: LngLat; lift?: number; bass?: number; was?: Was; shut?: boolean };
 async function visitStreet(center: LngLat, place: string, wish: Wish): Promise<boolean> {
   const mine = ++opening;
   turn++;
@@ -204,7 +208,7 @@ async function visitStreet(center: LngLat, place: string, wish: Wish): Promise<b
   cast.size = state!.size;
   if (started || place !== DEMOS[0]!.name) search.arrived(place);
   // A link that was edited by hand may ask for a spot outside the square.
-  const to = (wish.speaker && inside(toCell(state!.street.frame, wish.speaker), 45) ? wish.speaker : null) ?? onRoad(data, center) ?? center;
+  const linked = wish.speaker && inside(toCell(state!.street.frame, wish.speaker), 45) ? wish.speaker : null, to = linked ?? onRoad(data, center) ?? center;
   hereIs(null);
   dare = wish.dare ?? null;
   cast.theirs = dare ? to : null;
@@ -228,18 +232,69 @@ async function visitStreet(center: LngLat, place: string, wish: Wish): Promise<b
   document.body.classList.toggle('sparse', data.buildings.length < 60);
   if (data.buildings.length < FEW) say(data.buildings.length ? 'Few buildings are mapped here. Add the missing ones.' : 'Nobody has mapped this street yet. Add its buildings.', 7000);
   else if (data.missing) say(`Part of this street is missing: ${data.missing} of the map pieces did not load. Search it again in a moment.`, 9000);
-  const s = state!, cell = s.street.stand(to) ?? { x: N / 2, y: N / 2 };
+  const s = state!, cell = (linked ? s.street.linked(linked) : s.street.stand(to)) ?? { x: N / 2, y: N / 2 }, was = linked && wish.was ? stoodBefore(s, cell, wish.was) : null;
+  Object.assign(s, { floor: was?.floor ?? s.street.floorFor(cell), placed: !!was && !!wish.was!.floor });
   if (wish.floor) { const f = toCell(s.street.frame, wish.floor); if (inside(f, 45) && metres(f, cell) < FLOOR_MOST + 2) Object.assign(s, { floor: { ...f, r: s.floor.r }, placed: true }); }
   if (wish.heading !== undefined && s.size !== 'party') s.heading = wish.heading;
   s.lift = wish.lift ?? 0;
+  if (was && wish.shut) s.open = false;
+  dared = dare && { at: toLngLat(s.street.frame, cell), heading: s.heading };
+  s.expecting = !!was;
+  invite(!!was);
   await settle(cell, null, { drop: true, keep: true });
   if (wish.home && state) {
-    const i = state.street.nearestBuilding(wish.home);
+    const i = state.street.linkedHome(wish.home);
     if (i !== null) visit(i);
     else { neighbour = false; document.body.classList.remove('next-door'); }
   }
   showDare();
+  if (was) void recall(s, was, wish);
   return true;
+}
+
+/** What the button and the line above it promise. */
+const LEDE = document.querySelector('.lede')!.textContent;
+function invite(plan: boolean) {
+  if (started || neighbour) return;
+  $('start').querySelector('span')!.textContent = plan ? 'See the plan' : 'Drop the bass';
+  document.querySelector('.lede')!.textContent = plan && gift ? 'This is the party plan you were sent.' : LEDE;
+}
+
+/** Where the party in a plan's link stood before the plan, or null if nobody could have stood there. */
+function stoodBefore(s: State, now: Cell, was: Was): { cell: Cell; floor: Floor } | null {
+  const cell = { x: now.x + was.by.x, y: now.y + was.by.y };
+  if (!inside(cell, 45) || !s.street.clear(cell.x, cell.y)) return null;
+  const floor = was.floor ? { x: cell.x + was.floor.x, y: cell.y + was.floor.y, r: FLOOR_R } : s.street.floorFor(cell);
+  return inside(floor, 45) && [cell, now].every((c) => metres(floor, c) < FLOOR_MOST + 2) ? { cell, floor } : null;
+}
+/** The party in the link is on the street. Works out the one before it as well, and then the plan is whole again. */
+async function recall(s: State, { cell, floor }: { cell: Cell; floor: Floor }, wish: Wish) {
+  const was = wish.was!, mine = turn;
+  if (state === s && exact(s) && s.expecting) {
+    turnBusy = mine;
+    const reading = await think(() => thinker.listen(s.id, cell, s.size === 'party' ? null : was.heading, running?.signal));
+    if (turnBusy === mine) turnBusy = -1;
+    // Moved, turned or turned down in the meantime, it is another party.
+    if (state !== s || !s.expecting) return;
+    if (reading && exact(s) && Math.abs(fader.value - (wish.bass ?? 0)) < 0.01) {
+      const before: Setup = { reading, floor, lift: was.lift, bass: was.bass }, after = setupNow(), party = (x: Setup) => s.street.floorLevel(x.reading, x.floor) + x.lift;
+      // The card says what the dance floor gets. A link written by hand may claim more than is true.
+      if (Math.abs(party(after) - party(before)) < 1) keepAnswer(s, before, after, wish.home ? s.home : null, gift);
+    }
+  }
+  if (state !== s) return;
+  s.expecting = false;
+  if (!s.before) return invite(false);
+  writeLink();
+  showPlan();
+}
+/** Shows the plan that came with the link, once somebody has pressed start. */
+function showPlan() {
+  const s = state;
+  if (!s?.before || !started || s.home !== s.asked) return;
+  if (s.seen) city.setLevels(s.seen, spared(s.seen));
+  if (s.asked === null) frameParty();
+  report(s.asked);
 }
 
 /** The other street never came, so this one carries on. Waves that were called off for the other one run again. */
@@ -260,7 +315,7 @@ function grounded() {
 function build({ id, data, buildings, made, mesh }: Laid, place: string, size: SpeakerSize, added: Building[] = [], rolling = false) {
   const open = state?.open ?? true, old = rolling ? state : null;
   const street = new Street(data.center, buildings, made);
-  state = { id, data, street, way: new Way(street, data.roads), place, size, added, now: null, reading: null, failed: false, home: null, quiet: null, open, before: null, after: null, asked: null, shown: 'after', card: false, floor: { x: N / 2, y: N / 2, r: FLOOR_R }, placed: false, heading: null, lift: 0, seen: null, names: new Map() };
+  state = { id, data, street, way: new Way(street, data.roads), place, size, added, now: null, reading: null, failed: false, home: null, quiet: null, open, before: null, after: null, asked: null, shown: 'after', card: false, sent: false, expecting: false, floor: { x: N / 2, y: N / 2, r: FLOOR_R }, placed: false, heading: null, lift: 0, seen: null, names: new Map() };
   bias = null;
   let carry: { from: Int32Array; by: Cell } | undefined;
   if (old) {
@@ -317,7 +372,7 @@ async function settle(cell: Cell, known: Reading | null, { drop = false, keep = 
   const s = state!;
   // Moved by hand, the boxes stand together again and play in every direction.
   if (!known && !keep) { s.heading = null; s.lift = 0; }
-  if (!known && !(s.placed && metres(cell, s.floor) < FLOOR_MOST + 2)) Object.assign(s, { floor: s.street.floorFor(cell), placed: false });
+  if (!known && !keep && !(s.placed && metres(cell, s.floor) < FLOOR_MOST + 2)) Object.assign(s, { floor: s.street.floorFor(cell), placed: false });
   layFloor();
   const { heading } = s;
   const mine = ++turn;
@@ -499,14 +554,16 @@ const fader = new Fader($('fader'), (_, byHand) => {
 });
 
 /** Keeps a finished answer, with the kinder setup on the street. */
-const keepAnswer = (s: State, before: Setup, after: Setup, asked: number | null = null) => Object.assign(s, { before, after, asked, shown: 'after', card: true });
+const keepAnswer = (s: State, before: Setup, after: Setup, asked: number | null = null, sent = false) => Object.assign(s, { before, after, asked, sent, shown: 'after', card: true });
 /** The before and after belong to one home, one speaker and one loudness. */
 function forgetAnswer() {
   // The story keeps its answer on the street while it walks in and out of a bedroom.
   if (document.body.classList.contains('story')) return;
   const had = !!state?.before;
-  if (state) state.before = state.after = state.asked = null;
+  if (state) { state.before = state.after = state.asked = null; state.expecting = false; }
   if (had && state?.seen) city.setLevels(state.seen);
+  // The address still holds the plan.
+  if (had) writeLink();
   hideAnswer();
   $('result').classList.remove('ending');
 }
@@ -1079,6 +1136,17 @@ async function letThemSleep(): Promise<boolean> {
   }
   const s = state;
   if (!s?.reading || !exact(s) || driving || dragging || lookout.away) return false;
+  // A plan came with the link and is nearly there. That one is the answer.
+  if (s.expecting) {
+    if (hurried) return false;
+    hurried = true;
+    $('save').classList.add('busy');
+    while (state === s && s.expecting) await new Promise((r) => setTimeout(r, 100));
+    hurried = false;
+    if (!seeking) $('save').classList.remove('busy');
+    if (state !== s || !exact(s) || driving || dragging) return false;
+    if (s.before && s.home !== null && s.asked === s.home) return true;
+  }
   // Pressing it again calls the search off.
   if (seeking) { callOff(); return false; }
   const home = s.home, buttons = [$<HTMLButtonElement>('kinder'), $<HTMLButtonElement>('save')];
@@ -1163,7 +1231,7 @@ function report(home: number | null) {
   $('acts').hidden = home !== null;
   box.hidden = false;
   document.body.classList.toggle('has-result', home === null);
-  box.innerHTML = `${home === null ? '<button type="button" class="round close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>' : ''}<div class="told" role="status">
+  box.innerHTML = `${home === null ? '<button type="button" class="round close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>' : ''}<div class="told" role="status">${s.sent ? '<p class="sent">This is the party plan you were sent.</p>' : ''}
 <p class="big-line">${home === null ? '' : `<em>${asleep ? 'They can sleep.' : 'Quieter, not quiet.'}</em>`}<b class="was">${were}</b><svg viewBox="0 0 24 24" aria-label="to"><path d="M3 12h17M14 6l6 6-6 6"/></svg><b>${are}</b> <span>buildings awake.</span></p>
 <p class="same">${floorSays(floorChange(before, after))}</p></div>
 <ol class="steps"></ol>
@@ -1226,8 +1294,9 @@ async function share() {
   const s = state;
   if (!s?.reading) return;
   saveLink();
-  const now = setupNow(), awake = s.street.awake(now.reading, s.size, now.bass + now.lift);
-  const url = address({ dare: { beat: awake, size: s.size, bass: fader.value } });
+  const now = setupNow(), best = s.after ?? now, awake = s.street.awake(best.reading, s.size, best.bass + best.lift);
+  // A plan is there to be followed. It is a dare only for somebody who was dared.
+  const url = address({ dare: s.after && !dare ? null : { beat: awake, size: s.size, bass: best.bass } });
   const text = s.after ? `Same party, ${s.street.awake(s.after.reading, s.size, s.after.bass + s.after.lift)} buildings awake instead of ${s.street.awake(s.before!.reading, s.size, s.before!.bass + s.before!.lift)}${s.place ? ` in ${s.place}` : ''}. The plan:` : `My speaker keeps ${awake} buildings awake${s.place ? ` in ${s.place}` : ''}. Can you do better?`;
   try {
     const blob = await poster({ street: s.street, before: s.before ?? now, after: s.after, home: s.after && s.asked === null ? null : s.home, size: s.size, place: s.place, india: clock?.india ?? inIndia(s.data.center) });
@@ -1265,6 +1334,9 @@ $('tell').addEventListener('click', () => void tellNeighbour());
 // ---------- the dare ----------
 
 let dare: Dare | null = null;
+/** The setup their link opened with. Only a different one can beat it. */
+let dared: { at: LngLat; heading: Heading } | null = null;
+const changed = (s: State) => !dared || s.heading !== dared.heading || metres(toCell(s.street.frame, dared.at), s.now!.speaker) > CELL / 2;
 function showDare() {
   const box = $('dare');
   box.hidden = !dare;
@@ -1273,10 +1345,10 @@ function showDare() {
   box.classList.remove('won');
 }
 /** The same speaker, at least as loud as theirs. */
-const fair = (d: Dare) => !!state && on && state.size === d.size && fader.value >= d.bass - 0.2;
+const fair = (d: Dare) => !!state && on && state.size === d.size && fader.value >= d.bass - 0.05;
 function beaten(awake: number) {
   const s = state;
-  if (!dare || !s?.reading || s.now !== s.reading || !fair(dare) || waking || driving || dragging || awake >= dare.beat) return;
+  if (!dare || !s?.reading || s.now !== s.reading || !fair(dare) || !changed(s) || waking || driving || dragging || awake >= dare.beat) return;
   const by = dare.beat - awake;
   dare = { ...dare, beat: awake };
   writeLink();
@@ -1339,15 +1411,23 @@ function writeLink() {
 }
 function saveLink() {
   clearTimeout(linking);
-  if (!state?.now) return;
-  try { history.replaceState(null, '', `#${linkTo()}`); } catch { /* asked too often: the next one will do */ }
+  // Until the plan in the link is worked out, the address knows more than the page.
+  if (!state?.now || state.expecting) return;
+  try { history.replaceState({ sent: state.sent }, '', `#${linkTo()}`); } catch { /* asked too often: the next one will do */ }
 }
-/** Everything needed to see this street again, and the dare that goes with it. */
+/** Everything needed to see this street again, and the dare that goes with it. While a plan stands, the link is the plan. */
 function linkTo({ dare: d = dare, neighbour: inside = false }: { dare?: Dare | null; neighbour?: boolean } = {}) {
-  const s = state!, usual = s.street.floorFor(s.now!.speaker);
-  // A plan may stand the speaker somewhere else around the same dancers, so the floor goes along whenever it is not the obvious one.
-  const floor = s.placed || s.heading !== null || metres(s.floor, usual) > 0.5 ? toLngLat(s.street.frame, s.floor) : undefined;
-  return writeShared({ center: s.data.center, place: s.place, speaker: s.street.lngLat(s.now!.speaker), home: s.home === null ? undefined : s.street.centres[s.home]!, size: s.size, bass: fader.value, heading: s.heading, floor, lift: s.lift, neighbour: inside, dare: inside ? null : d });
+  const s = state!, { before, after } = s, { street } = s, near = (a: Cell, b: Cell) => metres(a, b) < 0.01;
+  const { speaker, heading, floor, lift, bass } = after ? { ...after, ...after.reading } : { speaker: s.now!.speaker, heading: s.heading, floor: s.floor, lift: s.lift, bass: fader.value };
+  const all = { center: s.data.center, place: s.place, speaker: street.lngLat(speaker), size: s.size, bass, heading, lift, neighbour: inside, dare: inside ? null : d };
+  const spot = (i: number | null) => (i === null ? undefined : street.centres[i]!), stage = toLngLat(street.frame, floor);
+  if (before && after && !inside) {
+    const { reading: { speaker: from, heading: faced }, floor: danced } = before;
+    const was: Was = { by: { x: from.x - speaker.x, y: from.y - speaker.y }, heading: faced, lift: before.lift, bass: before.bass, ...(!near(danced, street.floorFor(from)) && { floor: { x: danced.x - from.x, y: danced.y - from.y } }) };
+    return writeShared({ ...all, was, home: spot(s.asked), shut: !s.open, floor: near(floor, danced) ? undefined : stage });
+  }
+  // A plan may have stood the speaker somewhere else around the same dancers, so the floor goes along whenever it is not the obvious one.
+  return writeShared({ ...all, home: spot(s.home), floor: s.placed || heading !== null || !near(floor, street.floorFor(speaker)) ? stage : undefined });
 }
 // Somebody pasted another link into this tab.
 addEventListener('hashchange', () => location.reload());
@@ -1414,6 +1494,7 @@ async function power(next: boolean) {
     const rise = document.body.classList.contains('opening') ? 2300 : 0;
     if (rise) risen = window.setTimeout(() => { risen = 0; void comeDown(2300); }, rise);
     coached = window.setTimeout(() => { cast.coach = !taught.drive && state?.home === null && !lookout.up; }, 3800 + rise * 1.3);
+    showPlan();
   }
   if (!on) {
     sound.stop();
