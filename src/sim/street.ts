@@ -59,9 +59,9 @@ export interface Plan {
 export interface Ask { protect: number; size: SpeakerSize; trim: number; pane: WindowState; floor: Floor;
   /** Extra drive the amplifier is already giving. */ drive?: number }
 
-/** No single bedroom may get more than this much louder, in dB. */
+/** The loudest building after a plan may be at most this much louder than the loudest one before, in dB. They can be two different buildings, so a single one that is already awake may gain more. The card says so. */
 export const LOUDER = 3;
-/** The quick estimate is a decibel or so off, so the shortlist leaves that much room. The wave runs then hold everyone to LOUDER. */
+/** The quick estimate is a decibel or so off, so the shortlist leaves that much room. The wave runs then hold the loudest building to LOUDER. */
 const ROUGH_ROOM = 1;
 /** Asking an amplifier for more than this is not a plan. */
 const MOST_LIFT = 4;
@@ -82,15 +82,20 @@ export function turnDown(before: ArrayLike<number>, after: ArrayLike<number>, si
   return Math.max(0, down);
 }
 
-/** What a setup does to everybody once its dance floor is just as loud as before. */
+/** What a setup does to everybody once its dance floor is just as loud as before. `rise` is the most that anybody who stays awake gets louder. */
 export function judge(before: Reading, was: number, after: Reading, is: number, ask: Ask) {
   const lift = was - is, level = after.level.map((l) => l + lift);
   const down = turnDown(before.level, level, ask.size, ask.trim, ask.protect, ask.pane);
-  let awake = 0, top = -Infinity, topWas = -Infinity;
-  level.forEach((l, i) => { if (inRoom(l, ask.size, 'open') + ask.trim - down >= SLEEP_LIMIT) awake++; top = Math.max(top, l); topWas = Math.max(topWas, before.level[i]!); });
-  return { lift, down, awake, louder: top - down - topWas, drive: lift + (ask.drive ?? 0) };
+  let awake = 0, top = -Infinity, topWas = -Infinity, rise = 0;
+  level.forEach((l, i) => { if (inRoom(l, ask.size, 'open') + ask.trim - down >= SLEEP_LIMIT) { awake++; rise = Math.max(rise, l - down - before.level[i]!); } top = Math.max(top, l); topWas = Math.max(topWas, before.level[i]!); });
+  return { lift, down, awake, rise, louder: top - down - topWas, drive: lift + (ask.drive ?? 0) };
 }
 type Verdict = ReturnType<typeof judge>;
+/** From this many dB on, somebody who stays awake counts as worse off. */
+export const WORSE = 1;
+/** The best of a sorted few. Where others wake as many and cost the party no more, it is the one that is easiest on whoever stays awake. */
+export const kindest = <T extends { rise: number; plan: Pick<Plan, 'awake' | 'down'> }>(list: T[]): T | undefined =>
+  list.reduce<T | undefined>((a, b) => (!a || (a.rise >= WORSE && b.rise < a.rise && b.plan.awake === a.plan.awake && b.plan.down <= a.plan.down + 0.05) ? b : a), undefined);
 /** Is it allowed at all? */
 const fair = (v: Verdict, spare = 0) => v.drive <= MOST_LIFT + spare && v.louder <= LOUDER + spare;
 /**
@@ -352,13 +357,13 @@ export class Street {
     if (protect >= 0 && (!best || best.price > 0.75)) { of = done + 11; await refine(await screen(await this.elsewhere(solver, now, ask, room, stop))); }
 
     // The best few get the full waves, and only those numbers count.
-    const finals = tried.filter((t) => t.price < Infinity).sort((a, b) => a.price - b.price).slice(0, 3), full: { plan: Plan; price: number }[] = [];
+    const finals = tried.filter((t) => t.price < Infinity).sort((a, b) => a.price - b.price).slice(0, 3), full: { plan: Plan; price: number; rise: number }[] = [];
     for (const t of finals) {
       onTry(t.cell, t.heading, of, of);
       const reading = await this.listen(solver, t.cell, stop, t.heading), v = judge(now, was, ...this.pair(reading, t.floor), ask), moved = metres(t.cell, now.speaker);
-      if (fair(v)) full.push({ price: price(v, were, protect, moved), plan: { reading, floor: t.floor, lift: v.lift, down: v.down, moved, shifted: t.floor !== floor, awake: v.awake } });
+      if (fair(v)) full.push({ price: price(v, were, protect, moved), rise: v.rise, plan: { reading, floor: t.floor, lift: v.lift, down: v.down, moved, shifted: t.floor !== floor, awake: v.awake } });
     }
-    const top = full.sort((a, b) => a.price - b.price)[0];
+    const top = kindest(full.sort((a, b) => a.price - b.price));
     // It has to be worth the trouble: better than leaving everything where it is.
     const stay = judge(now, was, now, was, ask);
     return top && top.price < price(stay, were, protect) - (protect >= 0 ? 1 : Math.max(1, were * 0.03)) ? top.plan : null;

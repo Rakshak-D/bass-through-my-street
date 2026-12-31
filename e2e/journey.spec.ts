@@ -461,3 +461,24 @@ test('the dancers never stand on the speaker, in a narrow lane, from a link or a
   await expect(page.locator('#count')).not.toHaveClass(/rough/);
   expect(await loud()).toBeLessThan(100);
 });
+
+test('a plan says so when somebody who stays awake gets louder, on the card, in the picture and in the link', async ({ page }) => {
+  test.slow();
+  await page.addInitScript(() => { const real = CanvasRenderingContext2D.prototype.fillText, w = window as unknown as { written: string[] }; w.written = []; CanvasRenderingContext2D.prototype.fillText = function (this: CanvasRenderingContext2D, text: string, ...at: [number, number]) { w.written.push(text); real.call(this, text, ...at); } as typeof real; });
+  await alone(page);
+  await ready(page, '/#at=13.9299,75.5681&place=Shivamogga&speaker=13.9288903,75.567248&size=dj');
+  await page.locator('#start').click();
+  await expect.poll(() => count(page)).toBeGreaterThan(0);
+  await page.locator('#save').click();
+  const card = page.locator('#result'), louder = /\d+ buildings? stays? awake and gets? louder, (by|up to) [\d.]+ dB\./;
+  await expect(card).toBeVisible({ timeout: test.info().timeout * 0.6 });
+  await expect(card).toContainText(louder);
+  const [words] = (await card.innerText()).match(louder)!, picture = page.waitForEvent('download');
+  await card.getByRole('button', { name: 'Save party plan' }).click();
+  await picture;
+  expect(await page.evaluate(() => (window as unknown as { written: string[] }).written)).toContain(words);
+  const theirs = await elsewhere(page, page.url());
+  await theirs.getByRole('button', { name: 'See the plan' }).click();
+  await expect(theirs.locator('#result')).toContainText(words!);
+  await theirs.context().close();
+});

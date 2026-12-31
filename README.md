@@ -26,7 +26,7 @@ Bass goes through walls and round corners, so one party can keep a whole street 
 
 - **Your street, not an empty field.** The bass is worked out around the real houses, in the browser, with nothing to install.
 - **The party is protected too.** A plan only gets credit at equal dance-floor loudness. If the floor gives something up, the app says how much.
-- **Nobody new is woken.** Every building is checked, not only the total.
+- **Nobody new is woken.** Every building is checked, not only the total: none that was under the line may go over it. A few that were already over it can get louder, and then the plan says how many and by how much.
 - **You can hear it from their bed.** Go into any building, or send the neighbour a link that opens in their bedroom.
 
 It stands on the work of others. Cancelling bass with a delayed, reversed subwoofer is standard practice in live sound. [MAPP 3D](https://meyersound.com/product/mapp-3d/) (Meyer Sound) and Merlijn van Veen's Subwoofer Array Designer plan such arrays in far more detail, using measured speakers. [NoizCalc](https://www.dbaudio.com/global/en/about-db/press-news/press-releases-and-articles/05042016-db-launches-noizcalc-the-far-field-immission-modelling-software-tool/) (d&b audiotechnik, with SoundPLAN) predicts how event noise reaches the area around. If you run a festival, use those.

@@ -3,7 +3,7 @@ import { readShared, writeShared, type Shared } from '../src/link';
 import { view } from '../src/share';
 import { N } from '../src/sim/geo';
 import type { Reading } from '../src/sim/street';
-import { compass, floorChange, floorSays, steps, type Setup } from '../src/steps';
+import { compass, floorChange, floorSays, louderSays, steps, type Setup } from '../src/steps';
 
 const setup = (x: number, y: number, heading: number | null, lift = 0, bass = 0, fx = x, fy = y + 14): Setup => ({ reading: { speaker: { x, y }, heading, level: new Float32Array(), arrival: new Float32Array() } as Reading, floor: { x: fx, y: fy, r: 7 }, lift, bass });
 
@@ -68,6 +68,18 @@ describe('the plan in words', () => {
   it('says honestly what the dance floor lost', () => {
     expect(floorSays(floorChange(setup(1, 1, null), setup(1, 1, 90, 2.2)))).toBe('Dance floor unchanged.');
     expect(floorSays(floorChange(setup(1, 1, null), setup(1, 1, 90, 2.2, -0.6)))).toBe('Dance floor 0.6 dB quieter.');
+  });
+  it('says who stays awake and gets louder, in the right number', () => {
+    // DJ speakers with the window open: -42 is exactly 60 dB in the room.
+    const heard = (level: number[], lift = 0, bass = 0): Setup => { const s = setup(1, 1, null, lift, bass); return { ...s, reading: { ...s.reading, level: Float32Array.from(level) } }; };
+    const says = (before: number[], after: number[], lift = 0, bass = 0) => louderSays(heard(before), heard(after, lift, bass), 'dj');
+    expect(says([-20, -30, -25, -50], [-11.7, -28.8, -27, -43])).toBe('2 buildings stay awake and get louder, up to 8.3 dB.');
+    expect(says([-20, -30], [-22, -28])).toBe('1 building stays awake and gets louder, by 2 dB.');
+    // Less than 1 dB, asleep before, or asleep afterwards: nobody to tell about.
+    expect(says([-20, -50, -41], [-19.1, -43, -60])).toBe('');
+    // What counts is the room, so extra drive and a slider that goes down are part of it.
+    expect(says([-20], [-20], 1.5)).toBe('1 building stays awake and gets louder, by 1.5 dB.');
+    expect(says([-20], [-18], 1, -3)).toBe('');
   });
   it('reads headings', () => expect([0, 44, 91, 350].map(compass)).toEqual(['north', 'north-east', 'east', 'north']));
 });

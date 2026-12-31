@@ -12,7 +12,7 @@ import { buildCity } from '../src/city/mesh';
 import { parseCoordinates } from '../src/data/places';
 import { hearing } from '../src/sim/hearing';
 import { onRoad } from '../src/sim/road';
-import { COARSE, FLOOR_LEAST, FLOOR_R, Street, judge, price, turnDown, type Reading } from '../src/sim/street';
+import { COARSE, FLOOR_LEAST, FLOOR_R, Street, judge, kindest, price, turnDown, type Reading } from '../src/sim/street';
 import { Way } from '../src/sim/way';
 import { SLEEP_LIMIT, bandOf, inRoom } from '../src/sim/loudness';
 
@@ -330,6 +330,23 @@ describe('a kinder party', () => {
     const v = judge(reading([-30, -45]), -17, reading([-50, -38]), -17, ask);
     expect(v.down).toBeGreaterThan(0);
     expect(v.awake).toBe(0);
+  });
+  it('knows how much louder it gets for whoever stays awake, and allows it', () => {
+    // The loudest building gets quieter, so the rule about the loudest one says nothing about the second, which gains 8 dB.
+    const v = judge(reading([-10, -28, -60, -30]), -17, reading([-15, -20, -50, -70]), -17, ask);
+    expect(v.louder).toBeLessThan(0);
+    expect(v.rise).toBeCloseTo(8, 5);
+    expect(v.awake).toBe(2);
+    expect(judge(reading([-10, -60]), -17, reading([-15, -50]), -17, ask).rise).toBe(0);
+  });
+  it('picks the plan that is easier on them, but never pays for that with sleep or with the party', () => {
+    const plan = (rise: number, awake = 20, down = 0) => ({ rise, plan: { awake, down } }), first = plan(6);
+    for (const list of [[first, plan(3)], [first, plan(5, 21), plan(3)], [first, plan(4), plan(3)]]) expect(kindest(list)!.rise).toBe(3);
+    for (const other of [plan(3, 21), plan(3, 20, 1), plan(7)]) expect(kindest([first, other])).toBe(first);
+    // Nobody is clearly worse off: the cheapest plan stays.
+    const fine = plan(0.6);
+    expect(kindest([fine, plan(0.1)])).toBe(fine);
+    expect(kindest([])).toBeUndefined();
   });
   it('puts the dance floor first for one home, and the street first for everybody', () => {
     expect(price({ down: 0, awake: 30 }, 60, 0)).toBeLessThan(price({ down: 4, awake: 5 }, 60, 0));

@@ -1,7 +1,7 @@
 import { metres, type Cell } from './sim/geo';
-import type { SpeakerSize } from './sim/loudness';
+import { SLEEP_LIMIT, inRoom, type SpeakerSize } from './sim/loudness';
 import { DELAY_S, SPACING_M, towards } from './sim/rig';
-import type { Floor, Reading } from './sim/street';
+import { WORSE, type Floor, type Reading } from './sim/street';
 
 /** One way to run the party: where everything stands and how loud it is. */
 export interface Setup { reading: Reading; floor: Floor; /** Extra drive for the speakers, in dB. */ lift: number; /** How loud the party is, in dB below full. */ bass: number }
@@ -15,6 +15,13 @@ export const decibels = (n: number) => (n < 9.95 ? n.toFixed(1).replace(/\.0$/, 
 /** What changed on the dance floor, in dB. Extra drive only makes up for the new direction and place, so it does not count. */
 export const floorChange = (before: Setup, after: Setup) => after.bass - before.bass;
 export const floorSays = (change: number) => (Math.abs(change) < 0.1 ? 'Dance floor unchanged.' : `Dance floor ${decibels(Math.abs(change))} dB ${change < 0 ? 'quieter' : 'louder'}.`);
+
+/** Who stays awake and gets clearly louder. A plan that lets many sleep can do that to a few, and it has to say so. Empty when there is nobody. */
+export function louderSays(before: Setup, after: Setup, size: SpeakerSize): string {
+  const room = (s: Setup, i: number) => inRoom(s.reading.level[i]!, size, 'open') + s.bass + s.lift;
+  const up = [...before.reading.level.keys()].filter((i) => Math.min(room(before, i), room(after, i)) >= SLEEP_LIMIT).map((i) => room(after, i) - room(before, i)).filter((d) => d >= WORSE);
+  return up.length ? `${up.length === 1 ? '1 building stays awake and gets' : `${up.length} buildings stay awake and get`} louder, ${up.length === 1 ? 'by' : 'up to'} ${decibels(Math.max(...up))} dB.` : '';
+}
 
 /** What to do, in words a cousin with a hired sound system can follow. */
 export function steps(before: Setup, after: Setup, size: SpeakerSize): string[] {

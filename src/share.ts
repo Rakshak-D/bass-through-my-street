@@ -3,7 +3,7 @@ import { N, metres, type Cell } from './sim/geo';
 import { SPEAKERS, SLEEP_LIMIT, inRoom, type SpeakerSize } from './sim/loudness';
 import { facing } from './sim/rig';
 import type { Street } from './sim/street';
-import { floorChange, floorSays, steps, type Setup } from './steps';
+import { floorChange, floorSays, louderSays, steps, type Setup } from './steps';
 
 interface Picture { street: Street; before: Setup; after: Setup | null; home: number | null; size: SpeakerSize; place: string; india: boolean }
 
@@ -13,7 +13,7 @@ const say = '"Anek Latin Variable"';
 /** The plan, as a picture to send to whoever is setting up the sound. */
 export async function poster(p: Picture): Promise<Blob> {
   await Promise.all(['44px Modak', `800 110px ${say}`, `600 34px ${say}`].map((f) => document.fonts.load(f, 'Ag0')));
-  const after = p.after, list = after ? steps(p.before, after, p.size) : [], H = after ? 1010 + list.length * 58 : 1480;
+  const after = p.after, list = after ? steps(p.before, after, p.size) : [], louder = after ? louderSays(p.before, after, p.size) : '', more = louder ? 42 : 0, H = after ? 1010 + more + list.length * 58 : 1480;
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
@@ -27,7 +27,8 @@ export async function poster(p: Picture): Promise<Blob> {
   write(after ? `${were} → ${are} buildings awake` : `${were} buildings awake`, 44, 172, `800 ${after ? 96 : 110}px ${say}`);
   g.font = `600 32px ${say}`;
   g.fillText(fit(g, `${p.place}. ${SPEAKERS[p.size].label}.${after ? ` ${floorSays(floorChange(p.before, after))}` : ''}`, W - 100), 48, 224);
-  const side = after ? 542 : 1104, top = 254, frame = view(after ? [p.before, after] : [p.before]);
+  if (louder) g.fillText(louder, 48, 224 + more);
+  const side = after ? 542 : 1104, top = 254 + more, frame = view(after ? [p.before, after] : [p.before]);
   (after ? [p.before, after] : [p.before]).forEach((s, i) => {
     const x = 48 + i * (side + 20);
     g.drawImage(plan(p, s, side, frame, i ? p.before : null), x, top);
