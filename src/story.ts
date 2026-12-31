@@ -31,20 +31,21 @@ export async function tell(stage: Stage, box: HTMLElement): Promise<void> {
   const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); stop.abort(); } };
   addEventListener('keydown', key, true);
   box.querySelector('.skip')!.addEventListener('click', () => stop.abort());
-  const live = () => { if (stop.signal.aborted) throw new Skipped(); };
+  /** Skip works at once, whatever the story is waiting for. The street may be loading, or a slow phone counting. */
+  const skipped = new Promise<never>((_, no) => stop.signal.addEventListener('abort', () => no(new Skipped()), { once: true }));
+  skipped.catch(() => undefined);
   const wait = (ms: number) => new Promise<void>((ok, no) => {
     if (stop.signal.aborted) return no(new Skipped());
     const t = setTimeout(ok, ms);
     stop.signal.addEventListener('abort', () => { clearTimeout(t); no(new Skipped()); }, { once: true });
   });
   /** Never sooner than this, however fast the device, and never cut off by a slow one. */
-  const during = async <T,>(ms: number, job: Promise<T>) => { const [v] = await Promise.all([job, wait(ms)]); live(); return v; };
+  const during = async <T,>(ms: number, job: Promise<T>) => { const [v] = await Promise.race([Promise.all([job, wait(ms)]), skipped]); return v; };
   const says = (text: string) => { caption.textContent = text; caption.classList.remove('in'); void caption.offsetWidth; caption.classList.add('in'); };
   let before: Setup | null = null, after: Setup | null = null;
   try {
     says('');
-    if (!(await stage.set())) throw new Skipped();
-    live();
+    if (!(await during(0, stage.set()))) throw new Skipped();
     const kinder = stage.after();
     kinder.catch(() => undefined);
     says('New Year’s Eve. One street wants to dance. The same street wants to sleep.');

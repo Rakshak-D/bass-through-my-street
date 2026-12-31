@@ -32,6 +32,19 @@ for (const [how, lose] of [
   await expect(page.locator('#save')).toContainText(/Aiming|Trying spots/);
 });
 
+test('Skip ends the story at once, even while its street is still loading', async ({ page }) => {
+  await alone(page);
+  // The story plays in Indiranagar, and the map of it takes its time.
+  await page.route(/tiles\/11725-7596\.bin/, async (r) => { await new Promise((ok) => setTimeout(ok, 6000)); await r.continue().catch(() => undefined); });
+  await ready(page, '/#at=19.0225,72.8405&place=Dadar&size=dj');
+  await page.locator('#watch').click();
+  await page.getByRole('button', { name: 'Skip' }).click();
+  await expect(page.locator('#story')).toBeHidden({ timeout: 1500 });
+  await expect(page.locator('body')).not.toHaveClass(/story/);
+  await page.locator('#start').click();
+  await expect.poll(() => count(page)).toBeGreaterThan(0);
+});
+
 /** A map tile with one square building in it, written the way the map service does. */
 const tileWith = (x: number, y: number, half: number) => {
   const zig = (n: number) => (n << 1) ^ (n >> 31), pbf = new PbfWriter();
