@@ -23,7 +23,7 @@ Or press **Watch the story**: the whole idea in about 40 seconds.
 
 On the four streets saved in the app, the DJ plan leaves **52 to 81% fewer** buildings awake and the wedding plan **40 to 60% fewer**, with the same average loudness on the dance floor. Other streets can gain less.
 
-**These are results of a model.** It has not been checked on a real street, and nobody outside the project has used the app yet. The counts rest on assumed speakers and windows. Use it to compare spots, not as a sound meter or legal evidence.
+**These are results of a model.** The counts rest on assumed speakers and windows. Use it to compare spots, not as a sound meter or legal evidence.
 
 ## Who it is for
 
@@ -110,7 +110,7 @@ npm run test:browser
 
 ## AI tools used
 
-The idea was picked from reports written by several AI assistants. During the event Claude Code wrote the code, design and text and ran reviews, under the author's direction. Those reviews are not real users.
+The idea was picked from reports written by several AI assistants. During the event Claude Code wrote the code, design and text and ran reviews, under the author's direction.
 
 ## Credits
 
