@@ -673,3 +673,47 @@ test('the dance floor shows no number while the street is still being worked out
   await expect(loud).toHaveText('95');
   await expect(spoken).toHaveText('64 buildings awake. Dance floor about 95 decibels of bass.');
 });
+
+test('a plan survives the size that is on already, a real check, and waves that fail when its link opens', async ({ page }) => {
+  test.slow();
+  await steered(page, 'ok');
+  await alone(page);
+  await ready(page);
+  await page.locator('#start').click();
+  await expect.poll(() => count(page)).toBeGreaterThan(0);
+  await page.locator('#save').click();
+  const card = page.locator('#result'), more = page.locator('#more'), probe = page.locator('#probe');
+  await expect(card).toBeVisible({ timeout: test.info().timeout * 0.4 });
+  const told = await card.innerText();
+  await more.click();
+  await page.locator('[data-size=dj]').click();
+  await page.keyboard.press('2');
+  await expect(card).toBeVisible();
+  await page.locator('#real').click();
+  await expect(probe).toBeVisible();
+  await expect(card).toBeHidden();
+  await probe.getByRole('button', { name: 'Close' }).click();
+  await expect(probe).toBeHidden();
+  expect(await card.innerText()).toBe(told);
+  await expect.poll(() => page.url()).toContain('was=');
+  const url = page.url();
+  // Another size is another party.
+  await page.keyboard.press('1');
+  await expect(card).toBeHidden();
+
+  // The plan arrives, but the engine does not start. It is still the plan that was sent, and the address keeps it.
+  await steered(page, 'fail');
+  await page.evaluate(() => history.replaceState(null, ''));
+  await page.goto('about:blank');
+  await ready(page, url);
+  await page.locator('#start').click();
+  await expect(page.locator('#awake-word')).toHaveText(/^Could not count/);
+  await page.locator('#save').click();
+  await expect(page.locator('#save')).not.toHaveClass(/busy/);
+  await expect(card).toBeHidden();
+  expect(page.url()).toBe(url);
+  await engine(page, 'ok');
+  await page.locator('#save').click();
+  await expect(card).toBeVisible();
+  expect(await card.innerText()).toBe(`This is the party plan you were sent.\n\n${told}`);
+});

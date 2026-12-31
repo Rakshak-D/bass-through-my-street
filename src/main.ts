@@ -62,6 +62,8 @@ interface State {
   shown: 'before' | 'after'; card: boolean;
   /** This plan came in a link from somebody else, and whether a plan from a link is still being worked out. */
   sent: boolean; expecting: boolean;
+  /** Works that plan out once more, because the waves failed the first time. Until then the address keeps the plan. */
+  again: (() => Promise<void>) | null;
   /** Where people dance, and whether somebody put it there by hand. */
   floor: Floor; placed: boolean;
   /** Which way a pair of subwoofers faces, and the extra drive that keeps the dance floor as loud on average as before. */
@@ -270,9 +272,10 @@ function stoodBefore(s: State, now: Cell, was: Was): { cell: Cell; floor: Floor 
 /** The party in the link is on the street. Works out the one before it as well, and then the plan is whole again. */
 async function recall(s: State, { cell, floor }: { cell: Cell; floor: Floor }, wish: Wish) {
   const was = wish.was!, mine = turn;
+  let reading: Reading | null = null;
   if (state === s && exact(s) && s.expecting) {
     turnBusy = mine;
-    const reading = await think(() => thinker.listen(s.id, cell, s.size === 'party' ? null : was.heading, running?.signal));
+    reading = await think(() => thinker.listen(s.id, cell, s.size === 'party' ? null : was.heading, running?.signal));
     if (turnBusy === mine) turnBusy = -1;
     // Moved, turned or turned down in the meantime, it is another party.
     if (state !== s || !s.expecting) return;
@@ -283,6 +286,8 @@ async function recall(s: State, { cell, floor }: { cell: Cell; floor: Floor }, w
     }
   }
   if (state !== s) return;
+  // Without its waves the plan is neither right nor wrong. It is still the one that was sent, so it can be asked for again.
+  s.again = s.expecting && !s.before && !reading ? () => { s.expecting = true; return recall(s, { cell, floor }, wish); } : null;
   s.expecting = false;
   if (!s.before) return invite(false);
   writeLink();
@@ -291,7 +296,7 @@ async function recall(s: State, { cell, floor }: { cell: Cell; floor: Floor }, w
 /** Shows the plan that came with the link, once somebody has pressed start. */
 function showPlan() {
   const s = state;
-  if (!s?.before || !started || s.home !== s.asked) return;
+  if (!s?.before || !started || unprobe || s.home !== s.asked) return;
   if (s.seen) city.setLevels(s.seen, spared(s.seen));
   if (s.asked === null) frameParty();
   report(s.asked);
@@ -315,7 +320,7 @@ function grounded() {
 function build({ id, data, buildings, made, mesh }: Laid, place: string, size: SpeakerSize, added: Building[] = [], rolling = false) {
   const open = state?.open ?? true, old = rolling ? state : null;
   const street = new Street(data.center, buildings, made);
-  state = { id, data, street, way: new Way(street, data.roads), place, size, added, now: null, reading: null, failed: false, home: null, quiet: null, open, before: null, after: null, asked: null, shown: 'after', card: false, sent: false, expecting: false, floor: { x: N / 2, y: N / 2, r: FLOOR_R }, placed: false, heading: null, lift: 0, seen: null, names: new Map() };
+  state = { id, data, street, way: new Way(street, data.roads), place, size, added, now: null, reading: null, failed: false, home: null, quiet: null, open, before: null, after: null, asked: null, shown: 'after', card: false, sent: false, expecting: false, again: null, floor: { x: N / 2, y: N / 2, r: FLOOR_R }, placed: false, heading: null, lift: 0, seen: null, names: new Map() };
   bias = null;
   let carry: { from: Int32Array; by: Cell } | undefined;
   if (old) {
@@ -562,7 +567,7 @@ function forgetAnswer() {
   // The story keeps its answer on the street while it walks in and out of a bedroom.
   if (document.body.classList.contains('story')) return;
   const had = !!state?.before;
-  if (state) { state.before = state.after = state.asked = null; state.expecting = false; }
+  if (state) { state.before = state.after = state.asked = state.again = null; state.expecting = false; }
   if (had && state?.seen) city.setLevels(state.seen);
   // The address still holds the plan.
   if (had) writeLink();
@@ -573,7 +578,7 @@ function forgetAnswer() {
 function hideAnswer() {
   $('answer').hidden = $('result').hidden = true;
   $('acts').hidden = false;
-  document.body.classList.remove('has-result');
+  document.body.classList.toggle('has-result', !!unprobe);
 }
 
 function kick() {
@@ -1030,7 +1035,7 @@ function leaveHome(back = false) {
   city.pick = -1;
   if (state) state.home = state.quiet = null;
   // Back on the street, the street's own plan is still standing there.
-  if (back && state?.before && state.asked === null) { if (state.card) report(null); } else forgetAnswer();
+  if (back && state?.before && state.asked === null) { if (state.card && !unprobe) report(null); } else forgetAnswer();
   crowd();
   listen();
 }
@@ -1120,7 +1125,7 @@ const early = new Set<HTMLElement>();
  */
 async function workedOut(button: HTMLElement): Promise<State | null> {
   if (!state || early.has(button)) return null;
-  const done = (s: State) => state === s && exact(s) && !s.expecting && !flying && !driving && !dragging, pause = () => new Promise((r) => setTimeout(r, 100));
+  const done = (s: State) => state === s && exact(s) && !s.expecting && !s.again && !flying && !driving && !dragging, pause = () => new Promise((r) => setTimeout(r, 100));
   if (done(state)) return state;
   early.add(button);
   button.classList.add('busy');
@@ -1129,6 +1134,7 @@ async function workedOut(button: HTMLElement): Promise<State | null> {
   while (waits() && turnBusy !== -1) await pause();
   // That run failed. Pressing the button is a good reason to try it once more.
   if (waits()) await settle({ x: Math.round(at.x), y: Math.round(at.y) }, null, { keep: true });
+  if (state === s && exact(s) && !s.expecting) void s.again?.();
   while (state === s && exact(s) && s.expecting) await pause();
   early.delete(button);
   if (button !== $('save') || !seeking) button.classList.remove('busy');
@@ -1143,6 +1149,8 @@ const setupNow = (): Setup => { const s = state!; return { reading: s.reading!, 
  * street. Moving, aiming and turning down are weighed together, and the party's loudness is what counts most.
  */
 async function letThemSleep(): Promise<boolean> {
+  // Not in the middle of a real check: its readings are about the party as it stands.
+  if (unprobe) return false;
   // Pressed while the camera is still lifting off the road: get it up there, then do as asked.
   if (lookout.away) {
     if (hurried) return false;
@@ -1155,7 +1163,7 @@ async function letThemSleep(): Promise<boolean> {
   }
   if (!lookout.away && unmapped()) return false;
   // A plan came with the link and is nearly there. That one is the answer.
-  const sent = !!state?.expecting, s = await workedOut($('save'));
+  const sent = !!state?.expecting || !!state?.again, s = await workedOut($('save'));
   if (!s?.reading || lookout.away) return false;
   if (sent && s.before && s.home !== null && s.asked === s.home) return true;
   // Pressing it again calls the search off.
@@ -1430,7 +1438,7 @@ function writeLink() {
 function saveLink() {
   clearTimeout(linking);
   // Until the plan in the link is worked out, the address knows more than the page.
-  if (!state?.now || state.expecting) return;
+  if (!state?.now || state.expecting || state.again) return;
   try { history.replaceState({ sent: state.sent }, '', `#${linkTo()}`); } catch { /* asked too often: the next one will do */ }
 }
 /** Everything needed to see this street again, and the dare that goes with it. While a plan stands, the link is the plan. */
@@ -1478,6 +1486,8 @@ $('locate').addEventListener('click', () => {
 
 function resize(size: SpeakerSize) {
   if (!state) return;
+  // The speaker that is there already. Pressing it changes nothing, so it must not cost anybody their plan.
+  if (state.size === size) return cast.play('drop');
   callOff();
   // One small speaker cannot be aimed, and a pair starts out stacked together.
   const aimed = state.heading !== null;
@@ -1621,10 +1631,12 @@ let picking: ((at: LngLat | null) => void) | null = null;
 let unprobe: (() => void) | null = null;
 $('real').addEventListener('click', async () => {
   sheet(false);
-  forgetAnswer();
-  leaveHome();
+  callOff();
+  // The check is about the party that stands there. A plan for the street steps aside and comes back afterwards.
+  if (state?.home != null) leaveHome(true);
   const { realCheck } = await import('./mic');
   unprobe?.();
+  hideAnswer();
   document.body.classList.add('has-result', 'probing');
   unprobe = realCheck($('probe'), {
     expected(p) {
@@ -1636,7 +1648,7 @@ $('real').addEventListener('click', async () => {
     floor: () => toLngLat(state!.street.frame, state!.floor),
     pick: () => new Promise((ok) => { picking?.(null); picking = ok; }),
     async hush() { if (on) await power(false); },
-    closed() { picking?.(null); picking = null; unprobe = null; document.body.classList.remove('has-result', 'probing'); },
+    closed() { picking?.(null); picking = null; unprobe = null; document.body.classList.remove('has-result', 'probing'); if (state?.before && state.card && state.home === null) report(null); },
   });
 });
 
