@@ -8,6 +8,8 @@ import { floorChange, floorSays, louderSays, steps, type Setup } from './steps';
 interface Picture { street: Street; before: Setup; after: Setup | null; home: number | null; size: SpeakerSize; place: string; /** Known to be in India. If nobody knows, the picture says nothing about the law. */ india: boolean }
 
 const W = 1200, INK = '#1b1140', PARTY = '#ffb31f', SLEEP = '#8fdcef';
+/** Where anybody can open the app. A picture travels far from the page that made it, so it never names the address of a test server. */
+export const PUBLIC = 'https://bass-through-my-street-mocha.vercel.app';
 const say = '"Anek Latin Variable"';
 /** For whoever runs the sound, so it has to be right without the rest of the app: rule 5 of the Noise Pollution Rules, 2000. */
 const LAW = ['In India, loudspeakers need written permission. Outdoors they must be off from 10 pm to 6 am.', 'Only the state can allow a festive night, and then only until midnight.'];
@@ -52,7 +54,7 @@ export async function poster(p: Picture): Promise<Blob> {
   }
   write('An estimate for comparing spots, not a decibel reading. Map © OpenStreetMap contributors.', 48, H - 28, `500 24px ${say}`);
   g.textAlign = 'right';
-  write(location.host, W - 48, 66, `600 26px ${say}`);
+  write(PUBLIC.replace('https://', ''), W - 48, 66, `600 26px ${say}`);
   return new Promise((ok, no) => canvas.toBlob((b) => (b ? ok(b) : no(new Error('Could not make the picture.'))), 'image/png'));
 }
 

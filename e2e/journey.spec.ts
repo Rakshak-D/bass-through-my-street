@@ -477,7 +477,11 @@ test('a plan says so when somebody who stays awake gets louder, on the card, in 
   const [words] = (await card.innerText()).match(louder)!, picture = page.waitForEvent('download');
   await card.getByRole('button', { name: 'Save party plan' }).click();
   await picture;
-  expect(await page.evaluate(() => (window as unknown as { written: string[] }).written)).toContain(words);
+  const written = await page.evaluate(() => (window as unknown as { written: string[] }).written);
+  expect(written).toContain(words);
+  // The picture is passed on to people who cannot reach this test server.
+  expect(written).toContain('bass-through-my-street-mocha.vercel.app');
+  expect(written.join()).not.toContain(new URL(page.url()).host);
   const theirs = await elsewhere(page, page.url());
   await theirs.getByRole('button', { name: 'See the plan' }).click();
   await expect(theirs.locator('#result')).toContainText(words!);
