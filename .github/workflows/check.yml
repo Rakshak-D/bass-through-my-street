@@ -21,17 +21,22 @@ jobs:
   browser:
     name: Browser (${{ matrix.name }})
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         include:
           - { part: waves, name: waves, share: 1/1 }
-          - { part: journey, name: journey-1, share: 1/5 }
-          - { part: journey, name: journey-2, share: 2/5 }
-          - { part: journey, name: journey-3, share: 3/5 }
-          - { part: journey, name: journey-4, share: 4/5 }
-          - { part: journey, name: journey-5, share: 5/5 }
+          - { part: journey, name: journey-1, share: 1/10 }
+          - { part: journey, name: journey-2, share: 2/10 }
+          - { part: journey, name: journey-3, share: 3/10 }
+          - { part: journey, name: journey-4, share: 4/10 }
+          - { part: journey, name: journey-5, share: 5/10 }
+          - { part: journey, name: journey-6, share: 6/10 }
+          - { part: journey, name: journey-7, share: 7/10 }
+          - { part: journey, name: journey-8, share: 8/10 }
+          - { part: journey, name: journey-9, share: 9/10 }
+          - { part: journey, name: journey-10, share: 10/10 }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
