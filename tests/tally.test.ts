@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { BANDS, bandOf } from '../src/sim/loudness';
-import { FEW, TALLY, UNMAPPED, allClear, knowledge, roomSays, underSays } from '../src/tally';
+import { FEW, TALLY, UNMAPPED, allClear, buildings, knowledge, roomSays, underSays } from '../src/tally';
 
 describe('what the page may say about sleep', () => {
+  it('has one building, but no or many buildings', () => { expect([0, 1, 2].map(buildings)).toEqual(['0 buildings', '1 building', '2 buildings']); });
   it('knows nothing about a street without buildings, music on or off', () => {
     for (const on of [true, false]) for (const basis of ['waves', 'guess', 'nothing', 'failed'] as const) expect(knowledge(0, on, basis, 0)).toBe('empty');
   });

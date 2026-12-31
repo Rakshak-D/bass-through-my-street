@@ -26,7 +26,7 @@ test('typing the name of a saved street opens that street, with its own number o
   for (const [name, awake] of [['Dadar', 48], ['Karol Bagh', 45], ['Indiranagar', 64], ['shimoga', 21], ['Indiranagar', 64]] as const) {
     await box.fill(name);
     await box.press('Enter');
-    await expect(box).toHaveAttribute('placeholder', new RegExp(name === 'shimoga' ? 'Shivamogga' : name));
+    await expect(page.locator('#place')).toContainText(new RegExp(name === 'shimoga' ? 'Shivamogga' : name));
     await expect(page.locator('#awake')).toHaveText(`${awake}`);
   }
 });
@@ -72,7 +72,7 @@ test('Enter or the magnifier on an empty box goes nowhere, and a row chosen with
   await box.press('ArrowDown');
   await box.press('ArrowDown');
   await box.press('Enter');
-  await expect(box).toHaveAttribute('placeholder', /Dadar/);
+  await expect(page.locator('#place')).toContainText(/Dadar/);
 });
 
 test('two Hindi names that differ only in their vowel signs are two searches', async ({ page }) => {

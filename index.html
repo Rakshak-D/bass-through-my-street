@@ -29,7 +29,7 @@
 
 <header class="sign">
   <h1>Bass Through <br>My Street</h1>
-  <p class="lede">Same party. Same loudness on the dance floor. Bass aimed away from the bedrooms.</p>
+  <p class="lede">See which buildings your party keeps awake. Then aim the bass away from them.</p>
   <form id="search" role="search" autocomplete="off">
     <label class="sr" for="q">Find your street</label>
     <input id="q" name="q" type="search" placeholder="Find your street" enterkeyhint="search" maxlength="120" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list" autocapitalize="words" spellcheck="false">
@@ -37,6 +37,7 @@
     <button type="button" id="locate" aria-label="Use my location" title="My location"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
   </form>
   <div id="results" role="listbox" aria-label="Places" hidden></div>
+  <p id="place" class="place"></p>
   <p id="clock" class="clock" hidden></p>
 </header>
 
@@ -90,6 +91,7 @@
   </div>
   <h2>How everyone sleeps</h2>
   <div id="mix" class="mix" role="img" aria-label="How everyone is sleeping"></div>
+  <p class="key"></p>
   <div class="extras">
     <button type="button" id="whose"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18v-6h18v6M3 15h18M5 12V8a2 2 0 0 1 2-2h4v6"/></svg>Find one bedroom</button>
     <button type="button" id="climb"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.500-6.500 10-6.500S22 12 22 12s-3.500 6.500-10 6.500S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>See it from a roof</button>
@@ -100,8 +102,10 @@
 
 <div id="fader" class="fader" role="slider" tabindex="0" aria-label="Bass" aria-orientation="vertical" aria-valuemin="-40" aria-valuemax="0" aria-valuenow="0"></div>
 
+<p id="key" class="key" role="note" aria-label="What the colours mean"></p>
+
 <div class="first">
-  <button type="button" id="start" class="start" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg><span>Laying the street</span></button>
+  <button type="button" id="start" class="start" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg><span>Loading the street</span></button>
   <button type="button" id="watch" class="watch">Watch the story</button>
 </div>
 <button type="button" id="unmute" class="here unmute" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9zM17 9a4 4 0 0 1 0 6"/></svg>Tap for sound</button>

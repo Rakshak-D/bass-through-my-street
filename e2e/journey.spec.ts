@@ -328,7 +328,7 @@ test('streets searched before the start open on the road, and the party there wo
   await ready(page);
   for (const name of ['Karol Bagh', 'Dadar']) {
     await pick(page, name);
-    await expect(page.locator('#q')).toHaveAttribute('placeholder', new RegExp(name));
+    await expect(page.locator('#place')).toContainText(new RegExp(name));
     await expect(page.locator('body')).toHaveClass(/opening/);
   }
   await page.locator('#start').click();
@@ -345,7 +345,7 @@ test('"use my location" before the start opens that street', async ({ page, cont
   await alone(page);
   await ready(page);
   await page.locator('#locate').click();
-  await expect(page.locator('#q')).toHaveAttribute('placeholder', 'My street');
+  await expect(page.locator('#place')).toHaveText('My street');
   await page.locator('#start').click();
   await landed(page);
   expect(faults).toEqual([]);
@@ -358,7 +358,7 @@ test('a street searched right after the start opens while the camera is still on
   await ready(page);
   await page.locator('#start').click();
   await pick(page, 'Dadar');
-  await expect(page.locator('#q')).toHaveAttribute('placeholder', /Dadar/);
+  await expect(page.locator('#place')).toContainText(/Dadar/);
   await landed(page);
   expect(faults).toEqual([]);
 });
@@ -465,7 +465,7 @@ test('a street that takes longer than the camera still opens', async ({ page }) 
   await ready(page);
   await page.locator('#start').click();
   await pick(page, 'Dadar');
-  await expect(page.locator('#q')).toHaveAttribute('placeholder', /Dadar/);
+  await expect(page.locator('#place')).toContainText(/Dadar/);
   await landed(page);
   await expect(page.locator('body')).not.toHaveClass(/opening/);
   expect(faults).toEqual([]);
@@ -548,7 +548,7 @@ test('the clock gives the 10 pm rule on New Year’s Eve, and goes away while th
   // A phone has no room for both, and the rule is the one that stays.
   await expect(clock.locator('i')).toBeHidden();
   await pick(page, 'Dadar');
-  await expect(page.locator('#q')).toHaveAttribute('placeholder', /Dadar/);
+  await expect(page.locator('#place')).toContainText(/Dadar/);
   await expect(clock).toBeHidden();
   late();
   await expect(clock).toHaveText('5:10 pm 6 h 50 min to the New Year');
@@ -775,7 +775,7 @@ test('the map credit can be read on the opening screen, in the story and on a ro
       await page.setViewportSize({ width, height });
       await expect.poll(() => credit.evaluate((box) => {
         const b = box.getBoundingClientRect(), names = [...box.querySelectorAll('a')].filter((a) => { const r = a.getBoundingClientRect(); return r.width && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === a; }).map((a) => a.textContent);
-        const under = [...document.querySelectorAll('h1, .lede, .clock, .caption, .count, #search, button:not(.quiet, .floor), .fader, .roof, .home, .result')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && e.checkVisibility({ visibilityProperty: true }) && r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top; }).map((e) => e.id || e.className || e.tagName);
+        const under = [...document.querySelectorAll('h1, .lede, .place, .clock, #key, .caption, .count, #search, button:not(.quiet, .floor), .fader, .roof, .home, .result')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && e.checkVisibility({ visibilityProperty: true }) && r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top; }).map((e) => e.id || e.className || e.tagName);
         return [...names, ...(b.left >= 0 && b.top >= 0 && b.right <= innerWidth && b.bottom <= innerHeight ? [] : ['off the screen']), ...under].join();
       }), { message: `${where} at ${width}x${height}`, timeout: 8000 }).toBe('OpenStreetMap,OpenMapTiles');
     }

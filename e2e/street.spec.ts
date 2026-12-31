@@ -64,6 +64,42 @@ test('nothing in the dock or on the roof is cut off on a phone, at any size of s
   await cut('on a roof');
 });
 
+test('the page says where you are and what the colours mean, and the key covers no control', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await alone(page);
+  await ready(page);
+  const key = page.locator('#key'), blue = key.getByText('can sleep now');
+  await expect(page.locator('.lede')).toHaveText('See which buildings your party keeps awake. Then aim the bass away from them.');
+  await expect(page.locator('#place')).toHaveText('Indiranagar, Bengaluru');
+  await expect(page.locator('#place')).toBeInViewport();
+  await expect(key).toBeHidden();
+  await party(page);
+  await expect(page.locator('#place')).toBeInViewport();
+  await expect(key).toContainText('awake, 60 dB and up');
+  await expect(key).toContainText('shaking, 75 dB and up');
+  await expect(blue).toBeHidden();
+  await page.locator('#save').click();
+  await expect(page.locator('#result')).toBeVisible();
+  await expect(blue).toBeVisible();
+  for (const [width, height] of [[1440, 900], [1366, 640], [1024, 600], [900, 620]] as const) {
+    await page.setViewportSize({ width, height });
+    expect(await key.evaluate((k) => { const a = k.getBoundingClientRect(); return [...document.querySelectorAll('button:not(.quiet, .floor), .fader, .pad, .sign > *, .count, .result')].filter((e) => { const b = e.getBoundingClientRect(); return b.width && e.checkVisibility() && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; }).map((e) => e.id || e.className); }), `${width}x${height}`).toEqual([]);
+  }
+  await page.keyboard.press('v');
+  await expect(key).toBeHidden();
+  await page.locator('#up-back').click();
+  await expect(page.locator('#home')).toBeVisible();
+  await expect(key).toBeHidden();
+  // A phone has no room on the map, so the words are under the bar in More.
+  await page.locator('#home-close').click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(key).toBeHidden();
+  await page.locator('#result .close').click();
+  await page.locator('#more').click();
+  await expect(page.locator('#sheet .key')).toContainText('awake, 60 dB and up');
+  await expect(page.locator('#sheet .key')).toBeVisible();
+});
+
 test('Skip ends the story at once, even while its street is still loading', async ({ page }) => {
   await alone(page);
   // The story plays in Indiranagar, and the map of it takes its time.

@@ -1,5 +1,5 @@
 import { CELL, N, SIZE_M } from '../sim/geo';
-import { HEAT, SHAKE } from '../heat';
+import { HEAT, SHAKE, SLEPT } from '../heat';
 import { SLEEP_LIMIT } from '../sim/loudness';
 
 const rgb = (hex: string) => `vec3(${[1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255).toFixed(4)).join()})`;
@@ -48,7 +48,7 @@ void main(){
   if(aMeta.x>=0.) c*=1.+felt*(.55*exp(-since*18.)-.24*smoothstep(1.,2.6,since));
   // Woken a moment ago, asleep now: the colour of sleep.
   float calm=aMeta.x>=0.?saved(aMeta.x):0.;
-  c=mix(c,vec3(.36,.66,.86)*(1.+.25*loud),calm*.86);
+  c=mix(c,${rgb(SLEPT)}*(1.+.25*loud),calm*.86);
   float light=dot(normalize(vec3(aSide.xy,.001)),normalize(vec2(-.45,.9)).xyy*vec3(1,1,0));
   if(aSide.z<.5) c*=.62+.22*light+.10*smoothstep(0.,14.,aPos.z);
   else if(aSide.z<1.5) c*=1.02+(aMeta.z-.5)*.14;

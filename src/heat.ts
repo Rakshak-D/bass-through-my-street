@@ -10,6 +10,9 @@ export const HEAT: [number, string][] = [
   [34, '#46388a'], [48, '#593b9b'], [SLEEP_LIMIT, '#7f3a97'], [SLEEP_LIMIT, '#dc2b69'], [SHAKE, '#f4527a'], [SHAKE, '#ff7d33'], [86, '#ffbe3d'], [100, '#fff0bd'],
 ];
 
+/** Awake before the plan and asleep now. */
+export const SLEPT = '#5ca8db';
+
 export const heat = (db: number) => {
   if (db <= HEAT[0]![0]) return HEAT[0]![1];
   for (let i = 1; i < HEAT.length; i++) {

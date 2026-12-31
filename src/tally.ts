@@ -25,6 +25,7 @@ export const TALLY: Record<Exclude<Known, 'awake'>, string> = {
 export const UNMAPPED = 'No buildings are mapped here, so I cannot tell who would wake. Add them first.';
 /** Fewer buildings than this and the map is surely missing some. */
 export const FEW = 25;
+export const buildings = (n: number) => `${n} ${n === 1 ? 'building' : 'buildings'}`;
 /** The answer to "Save their sleep" when there is nobody to save. */
 export const allClear = (mapped: number, missing: number) => (mapped < FEW || missing
   ? 'No building on this map is over the line, but the map has gaps. I cannot tell about the rest.'

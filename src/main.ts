@@ -11,7 +11,7 @@ import { clockLine, tonight, type Tonight } from './data/tonight';
 import { NoMap, TOO_FAR, type QuietPlace, type StreetData } from './data/tiles';
 import { Fader, LOWEST } from './fader';
 import { face } from './faces';
-import { heat } from './heat';
+import { SHAKE, SLEPT, heat } from './heat';
 import { Lookout } from './lookout';
 import { SHARPEST, createMap } from './map';
 import { Steering } from './pad';
@@ -30,7 +30,7 @@ import { DT, Stopped, Unsupported } from './sim/solver';
 import { Street, judge, turnDown, type Floor, type Reading, FLOOR_LEAST, FLOOR_R } from './sim/street';
 import { Way } from './sim/way';
 import { floorChange, floorSays, louderSays, steps, tradeSays, type Setup } from './steps';
-import { FEW, TALLY, UNMAPPED, allClear, knowledge, roomSays, underSays, type Basis } from './tally';
+import { FEW, TALLY, UNMAPPED, allClear, buildings, knowledge, roomSays, underSays, type Basis } from './tally';
 import { Thinker } from './thinker';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -146,6 +146,9 @@ const floorPin = new Pin(map, floorEl);
 const KIND_WORD: Record<QuietPlace['kind'], string> = { hospital: 'Hospital or clinic', school: 'School or college', worship: 'Place of worship' };
 
 $('mix').innerHTML = [...BANDS].reverse().map((b) => `<span data-band="${b.key}" title="${b.label}" style="--c:${heat(b.from)}">${face(b.key)}<b>0</b></span>`).join('');
+// The colours of the map, for whoever sees it for the first time. The same words stand under the bar in More, where a phone has room for them.
+const KEY = [['asleep', heat(-99), heat(SLEEP_LIMIT - 0.1)], [`awake, ${SLEEP_LIMIT} dB and up`, heat(SLEEP_LIMIT), heat(SHAKE - 0.1)], [`shaking, ${SHAKE} dB and up`, heat(SHAKE), heat(86)], ['can sleep now', SLEPT, SLEPT]];
+document.querySelectorAll('.key').forEach((k) => (k.innerHTML = KEY.map(([words, low, high]) => `<span><i style="background:linear-gradient(90deg,${low},${high})"></i>${words}</span>`).join('')));
 $('room').innerHTML = bedroom();
 $('count').insertAdjacentHTML('afterbegin', face('calm'));
 
@@ -209,7 +212,6 @@ async function visitStreet(center: LngLat, place: string, wish: Wish): Promise<b
   cast.hall = null;
   build(laid, place, wish.size ?? state?.size ?? 'dj');
   cast.size = state!.size;
-  if (started || place !== DEMOS[0]!.name) search.arrived(place);
   // A link that was edited by hand may ask for a spot outside the square.
   const linked = wish.speaker && inside(toCell(state!.street.frame, wish.speaker), 45) ? wish.speaker : null, to = linked ?? onRoad(data, center) ?? outside(state!.street, center);
   hereIs(null);
@@ -328,6 +330,7 @@ function build({ id, data, buildings, made, mesh }: Laid, place: string, size: S
   const street = new Street(data.center, buildings, made);
   state = { id, data, street, way: new Way(street, data.roads), place, size, added, now: null, reading: null, failed: false, home: null, quiet: null, open, before: null, after: null, asked: null, shown: 'after', card: false, sent: false, expecting: false, again: null, floor: { x: N / 2, y: N / 2, r: FLOOR_R }, placed: false, heading: null, lift: 0, seen: null, names: new Map() };
   bias = null;
+  $('place').textContent = place;
   let carry: { from: Int32Array; by: Cell } | undefined;
   if (old) {
     // The same homes, counted from another middle. Whoever was awake stays awake.
@@ -575,6 +578,7 @@ function forgetAnswer() {
   const had = !!state?.before;
   if (state) { state.before = state.after = state.asked = state.again = null; state.expecting = false; }
   if (had && state?.seen) city.setLevels(state.seen);
+  document.body.classList.remove('slept');
   // The address still holds the plan.
   if (had) writeLink();
   hideAnswer();
@@ -807,8 +811,7 @@ async function layAhead() {
     if (state !== old) return;
     const where = toLngLat(old.street.frame, at);
     const home = old.home === null ? null : old.street.centres[old.home]!;
-    const place = roadName(data, where) ?? 'My street', carry = build(laid, place, old.size, old.added, true);
-    search.arrived(place);
+    const carry = build(laid, roadName(data, where) ?? 'My street', old.size, old.added, true);
     const s = state!;
     const cell = toCell(s.street.frame, where);
     at = s.street.clear(cell.x, cell.y) ? cell : s.street.stand(where) ?? cell;
@@ -894,6 +897,9 @@ function refresh() {
   $('count').classList.toggle('blank', known === 'empty' || known === 'lost' || known === 'wait');
   $('awake-word').innerHTML = words;
   if (!s.now || !s.seen) return;
+  // Blue is on the map only once a plan has put somebody to sleep.
+  const slept = spared(s.seen);
+  document.body.classList.toggle('slept', !!slept && !unsure && s.seen.some((_, i) => slept(i)));
   // The dance floor may not show a guess as its answer while the count beside it is still waiting for one.
   const unsaid = on && (blank() || (!!s.now.rough && known === 'wait'));
   // A quick guess says so, until the full waves have run.
@@ -1258,7 +1264,7 @@ function report(home: number | null) {
   box.hidden = false;
   document.body.classList.toggle('has-result', home === null);
   box.innerHTML = `${home === null ? '<button type="button" class="round close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>' : ''}<div class="told" role="status">${s.sent ? '<p class="sent">This is the party plan you were sent.</p>' : ''}
-<p class="big-line">${home === null ? '' : `<em>${loudly(roomSays(heard(home), s.open, on))}</em>`}<b class="was">${were}</b><svg viewBox="0 0 24 24" aria-label="to"><path d="M3 12h17M14 6l6 6-6 6"/></svg><b>${are}</b> <span>buildings awake.</span></p>
+<p class="big-line">${home === null ? '' : `<em>${loudly(roomSays(heard(home), s.open, on))}</em>`}<b class="was">${were}</b><svg viewBox="0 0 24 24" aria-label="to"><path d="M3 12h17M14 6l6 6-6 6"/></svg><b>${are}</b> <span>${are === 1 ? 'building' : 'buildings'} awake.</span></p>
 <p class="same">${(home === null ? floorSays : tradeSays)(floorChange(before, after))}</p>${louder && `<p class="sent louder">${louder}</p>`}</div>
 <ol class="steps"></ol>
 <div class="acts"><div class="swap" role="group" aria-label="Compare"><button type="button" data-spot="before" aria-pressed="${s.shown === 'before'}">Before</button><button type="button" data-spot="after" aria-pressed="${s.shown === 'after'}">After</button></div><button type="button" class="act main keep"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 20h14"/></svg><span>${neighbour ? 'Send them a better plan' : 'Save party plan'}</span></button></div>`;
@@ -1325,7 +1331,7 @@ async function share() {
   const now = setupNow(), best = s.after ?? now, awake = s.street.awake(best.reading, s.size, best.bass + best.lift);
   // A plan is there to be followed. It is a dare only for somebody who was dared.
   const url = address({ dare: s.after && !dare ? null : { beat: awake, size: s.size, bass: best.bass } });
-  const text = s.after ? `Same party, ${s.street.awake(s.after.reading, s.size, s.after.bass + s.after.lift)} buildings awake instead of ${s.street.awake(s.before!.reading, s.size, s.before!.bass + s.before!.lift)}${s.place ? ` in ${s.place}` : ''}. The plan:` : `My speaker keeps ${awake} buildings awake${s.place ? ` in ${s.place}` : ''}. Can you do better?`;
+  const text = s.after ? `Same party, ${buildings(s.street.awake(s.after.reading, s.size, s.after.bass + s.after.lift))} awake instead of ${s.street.awake(s.before!.reading, s.size, s.before!.bass + s.before!.lift)}${s.place ? ` in ${s.place}` : ''}. The plan:` : `My speaker keeps ${buildings(awake)} awake${s.place ? ` in ${s.place}` : ''}. Can you do better?`;
   try {
     const blob = await poster({ street: s.street, before: s.before ?? now, after: s.after, home: s.after && s.asked === null ? null : s.home, size: s.size, place: s.place, india: !!clock?.india });
     await send({ file: new File([blob], s.after ? 'party-plan.png' : 'bass-through-my-street.png', { type: 'image/png' }), text, url, done: s.after ? 'Party plan saved and link copied.' : 'Picture saved and link copied.' });
@@ -1917,9 +1923,7 @@ async function moveTo(where: LngLat) {
   try {
     const added = state!.added, laid = await lay(where, added);
     if (mine !== opening) return;
-    const place = roadName(laid.data, where) ?? 'My street';
-    build(laid, place, state!.size, added);
-    search.arrived(place);
+    build(laid, roadName(laid.data, where) ?? 'My street', state!.size, added);
     const p = map.project(where);
     if (Math.abs(p.x - screen.w / 2) > screen.w * 0.25 || Math.abs(p.y - screen.h / 2) > screen.h * 0.22) map.easeTo({ center: where, duration: calmMotion ? 0 : 700 });
     flying = false;

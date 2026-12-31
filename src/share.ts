@@ -3,6 +3,7 @@ import { N, metres, type Cell } from './sim/geo';
 import { SPEAKERS, SLEEP_LIMIT, inRoom, type SpeakerSize } from './sim/loudness';
 import { facing } from './sim/rig';
 import type { Street } from './sim/street';
+import { buildings } from './tally';
 import { floorChange, floorSays, louderSays, steps, type Setup } from './steps';
 
 interface Picture { street: Street; before: Setup; after: Setup | null; home: number | null; size: SpeakerSize; place: string; /** Known to be in India. If nobody knows, the picture says nothing about the law. */ india: boolean }
@@ -28,7 +29,7 @@ export async function poster(p: Picture): Promise<Blob> {
   g.fillStyle = INK;
   const count = (s: Setup) => p.street.awake(s.reading, p.size, s.bass + s.lift), were = count(p.before), are = after ? count(after) : were;
   write(after ? 'Party plan' : 'Bass Through My Street', 48, 70, '44px Modak');
-  write(after ? `${were} → ${are} buildings awake` : `${were} buildings awake`, 44, 172, `800 ${after ? 96 : 110}px ${say}`);
+  write(after ? `${were} → ${buildings(are)} awake` : `${buildings(were)} awake`, 44, 172, `800 ${after ? 96 : 110}px ${say}`);
   g.font = `600 32px ${say}`;
   g.fillText(fit(g, `${p.place}. ${SPEAKERS[p.size].label}.${after ? ` ${floorSays(floorChange(p.before, after))}` : ''}`, W - 100), 48, 224);
   if (louder) g.fillText(louder, 48, 224 + more);

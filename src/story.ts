@@ -1,4 +1,5 @@
 import type { Setup } from './steps';
+import { buildings } from './tally';
 
 /** What the story needs from the page. It drives the real thing: nothing here is a recording. */
 export interface Stage {
@@ -61,7 +62,7 @@ export async function tell(stage: Stage, box: HTMLElement): Promise<void> {
     says('Happy New Year!');
     await during(4600, stage.play());
     before = stage.before();
-    says(`One DJ setup. ${stage.awake(before)} buildings awake.`);
+    says(`One DJ setup. ${buildings(stage.awake(before))} awake.`);
     after = await during(5200, kinder);
     const home = stage.bedroom(before, after);
     says('This is one of those bedrooms. Listen.');

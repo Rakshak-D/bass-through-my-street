@@ -38,7 +38,6 @@ export class Search {
   private patience = 1500;
   /** Looking for somebody's bed instead of a street to visit. */
   private bed = false;
-  private title = 'Find your street';
 
   constructor(
     form: HTMLFormElement, private box: HTMLInputElement, private list: HTMLElement,
@@ -95,12 +94,7 @@ export class Search {
   street() {
     this.bed = false;
     this.box.form!.classList.remove('bed');
-    this.box.placeholder = this.title;
-  }
-  /** Where you are, in the box, so a search visibly lands somewhere. */
-  arrived(place: string) {
-    this.title = place;
-    if (!this.bed) this.box.placeholder = place;
+    this.box.placeholder = 'Find your street';
   }
   get wantsHome() { return this.bed; }
 
