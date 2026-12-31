@@ -1,7 +1,7 @@
 import { CELL, N, inside, makeFrame, metres, toCell, toLngLat, type Cell, type Frame, type LngLat } from './geo';
 import { SPEAKER_HEIGHT, SOUND_SPEED, bothRoutes, earHeight, relativeLevel, rooftopLoss, streetLoss } from './level';
 import { SLEEP_LIMIT, inRoom, type SpeakerSize, type WindowState } from './loudness';
-import { facades, nearestOpen, rasterise, shapes, type Building, type Scene } from './raster';
+import { facades, middle, nearestOpen, rasterise, shapes, type Building, type Scene } from './raster';
 import { directivityDb, towards, turned, type Heading } from './rig';
 import { DT, Unsupported, wallMask, type WaveSolver } from './solver';
 
@@ -109,6 +109,7 @@ export const price = (v: Pick<Verdict, 'down' | 'awake'>, were: number, protect:
 export class Street {
   readonly frame: Frame;
   readonly scene: Scene;
+  /** A spot inside every building. Links name a home by it. */
   readonly centres: LngLat[];
   private middles: Cell[];
   private windows: Int32Array[];
@@ -120,13 +121,7 @@ export class Street {
     this.scene = made ? { ids: made.ids, heights: made.heights, buildings } : rasterise(this.frame, buildings);
     this.windows = made?.windows ?? facades(this.scene);
     this.mask = made?.mask ?? wallMask(this.scene.ids);
-    this.centres = buildings.map((b) => {
-      const ring = b.rings[0]!;
-      const n = Math.max(1, ring.length - 1);
-      let x = 0, y = 0;
-      for (let i = 0; i < n; i++) { x += ring[i]![0]; y += ring[i]![1]; }
-      return [x / n, y / n];
-    });
+    this.centres = buildings.map(middle);
     this.middles = this.centres.map((c) => toCell(this.frame, c));
   }
 
@@ -146,7 +141,7 @@ export class Street {
     return inside(c, 40) ? nearestOpen(this.scene, Math.floor(c.x), Math.floor(c.y)) : null;
   }
 
-  /** The home a link means: the one with its middle right there. A few middles lie inside the building next door. */
+  /** The home a link means: the one with its middle right there. Where two buildings overlap on the map, the ground there belongs to only one of them. */
   linkedHome(at: LngLat): number | null {
     const c = toCell(this.frame, at), i = this.middles.findIndex((m) => metres(m, c) < 0.03);
     return i < 0 ? this.nearestBuilding(at) : i;
