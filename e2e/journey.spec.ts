@@ -215,6 +215,24 @@ test('a plan for one bedroom opens in that bedroom', async ({ page }) => {
   await theirs.context().close();
 });
 
+test('a plan for one bedroom stays in its link when the party moved far, and after a reload', async ({ page }) => {
+  await alone(page);
+  // The old dance floor is 50 m from where the speakers stand now.
+  await ready(page, '/#at=12.9719,77.6412&place=Indiranagar,+Bengaluru&speaker=12.9722513,77.641171&size=dj&bass=-0.824&floor=12.97216545,77.641183743&face=147.5&lift=1.785&home=12.9717468,77.6414993&was=12,56,,0,0&window=shut');
+  for (let visit = 0; visit < 2; visit++) {
+    await page.getByRole('button', { name: 'See the plan' }).click();
+    await expect(page.locator('#answer .big-line')).toContainText(/64\s*38/);
+    await expect(page.locator('#answer')).toContainText('Move the speakers 40 m north.');
+    await expect(page.locator('#window')).toHaveAttribute('aria-pressed', 'false');
+    if (!visit) await page.reload();
+  }
+  // Written by hand: a dance floor that stayed behind is out of earshot, so the dancers go where the speakers are.
+  await page.goto('about:blank');
+  await ready(page, '/#at=12.9719,77.6412&place=Indiranagar&speaker=12.9722513,77.641171&size=dj&face=147.5&lift=1.785&was=12,56,,0,0,0,40');
+  await page.locator('#start').click();
+  await expect.poll(async () => Number(await page.locator('#party-db').textContent())).toBeGreaterThan(80);
+});
+
 test('a dare is won by doing something, not by pressing play', async ({ page }) => {
   test.slow();
   await alone(page);

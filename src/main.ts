@@ -236,7 +236,9 @@ async function visitStreet(center: LngLat, place: string, wish: Wish): Promise<b
   if (data.buildings.length < FEW) say(data.buildings.length ? 'Few buildings are mapped here. Add the missing ones.' : 'Nobody has mapped this street yet. Add its buildings.', 7000);
   else if (data.missing) say(`Part of this street is missing: ${data.missing} of the map pieces did not load. Search it again in a moment.`, 9000);
   const s = state!, cell = (linked ? s.street.linked(linked) : s.street.stand(to)) ?? { x: N / 2, y: N / 2 }, was = linked && wish.was ? stoodBefore(s, cell, wish.was) : null;
-  Object.assign(s, { floor: was?.floor ?? s.street.floorFor(cell), placed: !!was && !!wish.was!.floor });
+  // A party that moved far took its dancers along, and the link says where to. Without that, the old floor stays only if it is in reach.
+  const stays = !!was && danceable(was.floor, cell);
+  Object.assign(s, { floor: stays ? was.floor : s.street.floorFor(cell), placed: stays && !!wish.was!.floor });
   if (wish.floor) { const f = toCell(s.street.frame, wish.floor); if (inside(f, 45) && danceable(f, cell)) Object.assign(s, { floor: { ...f, r: s.floor.r }, placed: true }); }
   if (wish.heading !== undefined && s.size !== 'party') s.heading = wish.heading;
   s.lift = wish.lift ?? 0;
@@ -271,7 +273,7 @@ function stoodBefore(s: State, now: Cell, was: Was): { cell: Cell; floor: Floor 
   const cell = { x: now.x + was.by.x, y: now.y + was.by.y };
   if (!inside(cell, 45) || !s.street.clear(cell.x, cell.y)) return null;
   const floor = was.floor ? { x: cell.x + was.floor.x, y: cell.y + was.floor.y, r: FLOOR_R } : s.street.floorFor(cell);
-  return inside(floor, 45) && [cell, now].every((c) => danceable(floor, c)) ? { cell, floor } : null;
+  return inside(floor, 45) && danceable(floor, cell) ? { cell, floor } : null;
 }
 /** The party in the link is on the street. Works out the one before it as well, and then the plan is whole again. */
 async function recall(s: State, { cell, floor }: { cell: Cell; floor: Floor }, wish: Wish) {
