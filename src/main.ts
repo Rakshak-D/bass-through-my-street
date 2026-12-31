@@ -11,6 +11,7 @@ import { clockLine, tonight, type Tonight } from './data/tonight';
 import { NoMap, TOO_FAR, type QuietPlace, type StreetData } from './data/tiles';
 import { Fader, LOWEST } from './fader';
 import { face } from './faces';
+import { heat } from './heat';
 import { Lookout } from './lookout';
 import { SHARPEST, createMap } from './map';
 import { Steering } from './pad';
@@ -144,7 +145,7 @@ floorEl.setAttribute('aria-label', 'Dance floor. The arrow keys move it.');
 const floorPin = new Pin(map, floorEl);
 const KIND_WORD: Record<QuietPlace['kind'], string> = { hospital: 'Hospital or clinic', school: 'School or college', worship: 'Place of worship' };
 
-$('mix').innerHTML = [...BANDS].reverse().map((b) => `<span data-band="${b.key}" title="${b.label}">${face(b.key)}<b>0</b></span>`).join('');
+$('mix').innerHTML = [...BANDS].reverse().map((b) => `<span data-band="${b.key}" title="${b.label}" style="--c:${heat(b.from)}">${face(b.key)}<b>0</b></span>`).join('');
 $('room').innerHTML = bedroom();
 $('count').insertAdjacentHTML('afterbegin', face('calm'));
 
@@ -210,7 +211,7 @@ async function visitStreet(center: LngLat, place: string, wish: Wish): Promise<b
   cast.size = state!.size;
   if (started || place !== DEMOS[0]!.name) search.arrived(place);
   // A link that was edited by hand may ask for a spot outside the square.
-  const linked = wish.speaker && inside(toCell(state!.street.frame, wish.speaker), 45) ? wish.speaker : null, to = linked ?? onRoad(data, center) ?? center;
+  const linked = wish.speaker && inside(toCell(state!.street.frame, wish.speaker), 45) ? wish.speaker : null, to = linked ?? onRoad(data, center) ?? outside(state!.street, center);
   hereIs(null);
   dare = wish.dare ?? null;
   cast.theirs = dare ? to : null;
@@ -253,6 +254,9 @@ async function visitStreet(center: LngLat, place: string, wish: Wish): Promise<b
   if (was) void recall(s, was, wish);
   return true;
 }
+
+/** No road nearby, and perhaps the middle of a mall: the nearest place where a speaker could stand. */
+function outside(street: Street, p: LngLat): LngLat { const c = street.buildingAt(p) === null ? null : street.stand(p); return c ? toLngLat(street.frame, c) : p; }
 
 /** What the button and the line above it promise. */
 const LEDE = document.querySelector('.lede')!.textContent;
@@ -1612,6 +1616,12 @@ async function story() {
       auditioning = false;
     },
     finish(before, after) {
+      // Skipped while its street was still loading: whoever pressed Skip stays where they are.
+      if (!before && state && document.body.classList.contains('loading')) {
+        opening++;
+        document.body.classList.remove('loading');
+        if (!exact(state)) void settle({ x: Math.round(at.x), y: Math.round(at.y) }, null, { keep: true });
+      }
       cast.ghost = null;
       auditioning = false;
       if (state?.home != null) leaveHome();

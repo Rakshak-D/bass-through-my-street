@@ -42,7 +42,11 @@ test('Skip ends the story at once, even while its street is still loading', asyn
   await page.locator('#watch').click();
   await page.getByRole('button', { name: 'Skip' }).click();
   await expect(page.locator('#story')).toBeHidden({ timeout: 1500 });
-  await expect(page.locator('body')).not.toHaveClass(/story/);
+  await expect(page.locator('body')).not.toHaveClass(/story|loading/);
+  // Its street comes a moment later, and nobody is taken there any more.
+  await page.waitForResponse(/tiles\/11725-7596\.bin/).catch(() => undefined);
+  await page.waitForTimeout(1500);
+  expect(page.url()).toContain('place=Dadar');
   await page.locator('#start').click();
   await expect.poll(() => count(page)).toBeGreaterThan(0);
 });
@@ -69,6 +73,8 @@ test('a street opened in the middle of a mall stands the speaker outside, not in
   await ready(page, `/#at=${lat.toFixed(5)},${lng.toFixed(5)}&place=Mall&size=dj`);
   await party(page);
   expect(await count(page)).toBe(1);
+  // The camera looks at the speaker, not at the roof of the mall.
+  await expect(page.locator('.speaker')).toBeInViewport();
   // In the wall it was -8 dB. Ten metres from two DJ speakers it is about 95.
   await expect.poll(async () => Number(await page.locator('#party-db').textContent())).toBeGreaterThan(85);
 });
