@@ -3,7 +3,7 @@ import { readShared, writeShared, type Shared } from '../src/link';
 import { view } from '../src/share';
 import { N } from '../src/sim/geo';
 import type { Reading } from '../src/sim/street';
-import { compass, floorChange, floorSays, louderSays, steps, type Setup } from '../src/steps';
+import { compass, floorChange, floorSays, louderSays, steps, tradeSays, type Setup } from '../src/steps';
 
 const setup = (x: number, y: number, heading: number | null, lift = 0, bass = 0, fx = x, fy = y + 14): Setup => ({ reading: { speaker: { x, y }, heading, level: new Float32Array(), arrival: new Float32Array() } as Reading, floor: { x: fx, y: fy, r: 7 }, lift, bass });
 
@@ -68,6 +68,8 @@ describe('the plan in words', () => {
   it('says honestly what the dance floor lost', () => {
     expect(floorSays(floorChange(setup(1, 1, null), setup(1, 1, 90, 2.2)))).toBe('Dance floor unchanged.');
     expect(floorSays(floorChange(setup(1, 1, null), setup(1, 1, 90, 2.2, -0.6)))).toBe('Dance floor 0.6 dB quieter.');
+    expect(tradeSays(-5.5)).toBe('For this bedroom the party gives up 5.5 dB on the dance floor.');
+    expect(tradeSays(0)).toBe(floorSays(0));
   });
   it('says who stays awake and gets louder, in the right number', () => {
     // DJ speakers with the window open: -42 is exactly 60 dB in the room.

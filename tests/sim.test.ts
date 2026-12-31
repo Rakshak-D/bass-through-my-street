@@ -14,7 +14,7 @@ import { hearing } from '../src/sim/hearing';
 import { onRoad } from '../src/sim/road';
 import { COARSE, FLOOR_LEAST, FLOOR_R, Street, judge, kindest, price, turnDown, type Reading } from '../src/sim/street';
 import { Way } from '../src/sim/way';
-import { SLEEP_LIMIT, bandOf, inRoom } from '../src/sim/loudness';
+import { SLEEP_LIMIT, STIR_LIMIT, bandOf, inRoom } from '../src/sim/loudness';
 
 const frame = makeFrame([77.6412, 12.9719]);
 const box = (x0: number, y0: number, x1: number, y1: number): LngLat[] =>
@@ -360,6 +360,15 @@ describe('a kinder party', () => {
     expect(inRoom(after[1]!, 'dj', 'open') - down).toBeLessThan(SLEEP_LIMIT);
     expect(inRoom(after[0]!, 'dj', 'open') - down).toBeLessThan(SLEEP_LIMIT);
     expect(turnDown(before, [-60, -60, -18], 'dj', 0, 0, 'open')).toBe(0);
+  });
+  it('can go on for a home that is under the line but still stirs', () => {
+    // 55 dB in the room. Against the line at 60 there is nothing left to do, against 48 there is.
+    const now = reading([-47, -20]);
+    expect(judge(now, -17, now, -17, { ...ask, protect: 0 }).down).toBe(0);
+    const v = judge(now, -17, now, -17, { ...ask, protect: 0, goal: STIR_LIMIT });
+    expect(v.down).toBeCloseTo(7.1, 5);
+    // A better spot pays for a part of it, so the search has something to find.
+    expect(judge(now, -17, reading([-52, -20]), -17, { ...ask, protect: 0, goal: STIR_LIMIT }).down).toBeCloseTo(2.1, 5);
   });
 });
 

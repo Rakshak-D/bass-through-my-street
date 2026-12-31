@@ -534,3 +534,40 @@ test('the search services get what the help says they get', async ({ page }) => 
   await expect(list).toContainText('No hall is mapped near here');
   expect(asked.slice(3)).toEqual(['photon halls 12.97,77.64']);
 });
+
+test('one bedroom gets one verdict, for the window as it is, and more help while somebody still stirs', async ({ page }) => {
+  test.slow();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await alone(page);
+  await ready(page);
+  await page.locator('#start').click();
+  await expect.poll(() => count(page)).toBeGreaterThan(0);
+  await expect(page.locator('body')).not.toHaveClass(/opening/);
+  await page.keyboard.press('v');
+  await page.locator('#up-back').click();
+  const word = page.locator('#home-word'), answer = page.locator('#answer'), verdict = answer.locator('em'), kinder = page.locator('#kinder'), pane = page.locator('#window');
+  // Planned with the window shut, and then somebody opens it.
+  await pane.click();
+  await kinder.click();
+  await expect(answer).toBeVisible({ timeout: test.info().timeout * 0.4 });
+  await expect(word).toHaveText('Dull thump');
+  await expect(verdict).toHaveText('Below the line with the window shut.');
+  await pane.click();
+  await expect(word).toHaveText('Hard to sleep');
+  await expect(verdict).toHaveText('Too loud with the window open.');
+  await pane.click();
+  await answer.getByRole('button', { name: 'Before' }).click();
+  await expect(verdict).toHaveText('Too loud with the window shut.');
+  await answer.getByRole('button', { name: 'After' }).click();
+  await expect(verdict).toHaveText('Below the line with the window shut.');
+  // Another loudness ends that answer. Under the line and still stirring, there is more to ask for.
+  await page.locator('#fader').press('ArrowDown');
+  await expect(answer).toBeHidden();
+  await expect(word).toHaveText('Dull thump');
+  await kinder.click();
+  await expect(answer).toBeVisible({ timeout: test.info().timeout * 0.4 });
+  await expect(word).toHaveText('Barely there');
+  await expect(verdict).toHaveText('They should sleep with the window shut.');
+  await expect(answer).toContainText(/For this bedroom the party gives up [\d.]+ dB on the dance floor\./);
+  await expect(kinder).toBeHidden();
+});

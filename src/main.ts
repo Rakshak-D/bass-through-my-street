@@ -20,7 +20,7 @@ import { Search } from './search';
 import { readShared, writeShared, type Dare, type Was } from './link';
 import { poster } from './share';
 import { CELL, N, inside, metres, toCell, toLngLat, type Cell, type LngLat } from './sim/geo';
-import { BANDS, SLEEP_LIMIT, SPEAKERS, WINDOW_LOSS, bandOf, inRoom, type SpeakerSize } from './sim/loudness';
+import { BANDS, SLEEP_LIMIT, SPEAKERS, STIR_LIMIT, WINDOW_LOSS, bandOf, inRoom, type SpeakerSize } from './sim/loudness';
 import type { Building } from './sim/raster';
 import type { Laid } from './sim/engine';
 import { onRoad, roadName } from './sim/road';
@@ -28,8 +28,8 @@ import { turned as around, type Heading } from './sim/rig';
 import { DT, Stopped, Unsupported } from './sim/solver';
 import { Street, judge, turnDown, type Floor, type Reading, FLOOR_LEAST, FLOOR_R } from './sim/street';
 import { Way } from './sim/way';
-import { floorChange, floorSays, louderSays, steps, type Setup } from './steps';
-import { FEW, TALLY, UNMAPPED, allClear, knowledge, type Basis } from './tally';
+import { floorChange, floorSays, louderSays, steps, tradeSays, type Setup } from './steps';
+import { FEW, TALLY, UNMAPPED, allClear, knowledge, roomSays, type Basis } from './tally';
 import { Thinker } from './thinker';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -909,8 +909,11 @@ function refresh() {
   }
   box.classList.toggle('shut', !s.open);
   box.dataset['stack'] = s.size;
-  // Nobody needs rescuing if they are asleep already. While that is unknown, pressing it finds out.
-  $('kinder').hidden = !on || (!unsure && db < SLEEP_LIMIT - 0.05);
+  // The plan's verdict follows the room: another window, or "Before", is another answer.
+  const said = $('answer').querySelector('em'), verdict = roomSays(db, s.open, on);
+  if (said && !unsure && said.textContent !== verdict) said.innerHTML = loudly(verdict);
+  // Whoever still stirs may want more help. While the room is unknown, pressing it finds out.
+  $('kinder').hidden = !on || (!unsure && db < STIR_LIMIT - 0.05);
   $('window').setAttribute('aria-pressed', `${s.open}`);
   $('window').setAttribute('aria-label', s.open ? 'Window open. Press to shut it.' : 'Window shut. Press to open it.');
   const away = Math.round(metres(s.now.speaker, toCell(s.street.frame, s.street.centres[s.home]!)));
@@ -919,6 +922,8 @@ function refresh() {
   listen();
 }
 
+/** The verdict big, its condition small beside it, so both fit on one line. */
+const loudly = (verdict: string) => verdict.replace(/ with .*/, '<small>$&</small>');
 /** The bedroom picture in words, for anybody who cannot see it. */
 const ROOM_SAYS: Record<string, string> = {
   calm: 'The person in bed is asleep and nothing moves.', thump: 'The person in bed stirs. The water in the glass trembles.',
@@ -1170,6 +1175,8 @@ async function letThemSleep(): Promise<boolean> {
   // The street's plan stays until there is an answer for this bedroom to take its place.
   if (s.asked !== null) forgetAnswer();
   const before = setupNow(), pane = s.open ? 'open' : 'closed', trim = before.bass + before.lift;
+  // Awake: get them under the line. Under it already and still stirring: get them to where the bass is barely there.
+  const goal = home !== null && heard(home) < SLEEP_LIMIT - 0.05 ? STIR_LIMIT : SLEEP_LIMIT;
   const job = (seeking = new AbortController());
   const words = (text: string, done = 0) => buttons.forEach((b) => { b.querySelector('span')!.textContent = text; b.style.setProperty('--done', `${done}`); });
   buttons.forEach((b) => b.classList.add('busy'));
@@ -1182,7 +1189,7 @@ async function letThemSleep(): Promise<boolean> {
   clearTimeout(coached);
   frameParty();
   // Every setup the search tries appears on the street, so you watch it think.
-  const answer = await think(async () => ({ plan: await thinker.plan(s.id, s.reading!, { protect: home ?? -1, size: s.size, trim, pane, floor: before.floor, drive: before.lift }, (spot, heading, done, of) => {
+  const answer = await think(async () => ({ plan: await thinker.plan(s.id, s.reading!, { protect: home ?? -1, size: s.size, trim, pane, goal, floor: before.floor, drive: before.lift }, (spot, heading, done, of) => {
     if (job.signal.aborted) return;
     words(metres(spot, before.reading.speaker) < 1 && heading !== null ? 'Aiming' : 'Trying spots', done / of);
     const where = s.street.lngLat(spot), same = cast.ghost && metres(toCell(s.street.frame, cast.ghost), toCell(s.street.frame, where)) < 0.5;
@@ -1198,7 +1205,7 @@ async function letThemSleep(): Promise<boolean> {
   if (found) after = { reading: found.reading, floor: found.floor, lift: before.lift + found.lift, bass: Math.max(LOWEST, before.bass - found.down) };
   else if (home !== null) {
     // Nowhere nearby is kinder. What is left is the volume.
-    const down = turnDown(before.reading.level, before.reading.level, s.size, trim, home, pane);
+    const down = turnDown(before.reading.level, before.reading.level, s.size, trim, home, pane, goal);
     after = { ...before, bass: Math.max(LOWEST, before.bass - down) };
   } else {
     say('This is already the kindest place here. Turn the bass down to wake fewer.', 7000);
@@ -1229,13 +1236,12 @@ function report(home: number | null) {
   if (!before || !after) return;
   const were = s.street.awake(before.reading, s.size, before.bass + before.lift), are = s.street.awake(after.reading, s.size, after.bass + after.lift);
   const box = $(home === null ? 'result' : 'answer'), list = steps(before, after, s.size), louder = louderSays(before, after, s.size);
-  const asleep = home !== null && inRoom(after.reading.level[home]!, s.size, s.open ? 'open' : 'closed') + after.bass + after.lift < SLEEP_LIMIT;
   $('acts').hidden = home !== null;
   box.hidden = false;
   document.body.classList.toggle('has-result', home === null);
   box.innerHTML = `${home === null ? '<button type="button" class="round close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>' : ''}<div class="told" role="status">${s.sent ? '<p class="sent">This is the party plan you were sent.</p>' : ''}
-<p class="big-line">${home === null ? '' : `<em>${asleep ? 'They can sleep.' : 'Quieter, not quiet.'}</em>`}<b class="was">${were}</b><svg viewBox="0 0 24 24" aria-label="to"><path d="M3 12h17M14 6l6 6-6 6"/></svg><b>${are}</b> <span>buildings awake.</span></p>
-<p class="same">${floorSays(floorChange(before, after))}</p>${louder && `<p class="sent louder">${louder}</p>`}</div>
+<p class="big-line">${home === null ? '' : `<em>${loudly(roomSays(heard(home), s.open, on))}</em>`}<b class="was">${were}</b><svg viewBox="0 0 24 24" aria-label="to"><path d="M3 12h17M14 6l6 6-6 6"/></svg><b>${are}</b> <span>buildings awake.</span></p>
+<p class="same">${(home === null ? floorSays : tradeSays)(floorChange(before, after))}</p>${louder && `<p class="sent louder">${louder}</p>`}</div>
 <ol class="steps"></ol>
 <div class="acts"><div class="swap" role="group" aria-label="Compare"><button type="button" data-spot="before" aria-pressed="${s.shown === 'before'}">Before</button><button type="button" data-spot="after" aria-pressed="${s.shown === 'after'}">After</button></div><button type="button" class="act main keep"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 20h14"/></svg><span>${neighbour ? 'Send them a better plan' : 'Save party plan'}</span></button></div>`;
   box.querySelector('ol')!.append(...list.map((t) => { const li = document.createElement('li'); li.textContent = t; return li; }));

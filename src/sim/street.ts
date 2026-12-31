@@ -57,7 +57,8 @@ export interface Plan {
 }
 /** What is being asked for: one home by its number, or -1 for the whole street. */
 export interface Ask { protect: number; size: SpeakerSize; trim: number; pane: WindowState; floor: Floor;
-  /** Extra drive the amplifier is already giving. */ drive?: number }
+  /** Extra drive the amplifier is already giving. */ drive?: number;
+  /** What the chosen home has to come under, in dB. Left out, it is the line at 60. */ goal?: number }
 
 /** The loudest building after a plan may be at most this much louder than the loudest one before, in dB. They can be two different buildings, so a single one that is already awake may gain more. The card says so. */
 export const LOUDER = 3;
@@ -72,9 +73,9 @@ const SCREEN_S = 0.6;
  * How far to turn the bass down once the speaker stands at its new place, so that the chosen home
  * can sleep and no home that was asleep before is awake now. Totals would hide the second part.
  */
-export function turnDown(before: ArrayLike<number>, after: ArrayLike<number>, size: SpeakerSize, trim: number, protect: number, window: WindowState): number {
+export function turnDown(before: ArrayLike<number>, after: ArrayLike<number>, size: SpeakerSize, trim: number, protect: number, window: WindowState, goal = SLEEP_LIMIT): number {
   const still = SLEEP_LIMIT - 0.1;
-  let down = protect < 0 ? 0 : inRoom(after[protect]!, size, window) + trim - still;
+  let down = protect < 0 ? 0 : inRoom(after[protect]!, size, window) + trim - (goal - 0.1);
   for (let i = 0; i < after.length; i++) {
     const now = inRoom(after[i]!, size, 'open') + trim;
     if (now >= SLEEP_LIMIT && inRoom(before[i]!, size, 'open') + trim < SLEEP_LIMIT) down = Math.max(down, now - still);
@@ -85,7 +86,7 @@ export function turnDown(before: ArrayLike<number>, after: ArrayLike<number>, si
 /** What a setup does to everybody once its dance floor is just as loud as before. `rise` is the most that anybody who stays awake gets louder. */
 export function judge(before: Reading, was: number, after: Reading, is: number, ask: Ask) {
   const lift = was - is, level = after.level.map((l) => l + lift);
-  const down = turnDown(before.level, level, ask.size, ask.trim, ask.protect, ask.pane);
+  const down = turnDown(before.level, level, ask.size, ask.trim, ask.protect, ask.pane, ask.goal);
   let awake = 0, top = -Infinity, topWas = -Infinity, rise = 0;
   level.forEach((l, i) => { if (inRoom(l, ask.size, 'open') + ask.trim - down >= SLEEP_LIMIT) { awake++; rise = Math.max(rise, l - down - before.level[i]!); } top = Math.max(top, l); topWas = Math.max(topWas, before.level[i]!); });
   return { lift, down, awake, rise, louder: top - down - topWas, drive: lift + (ask.drive ?? 0) };

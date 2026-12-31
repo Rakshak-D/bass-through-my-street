@@ -15,6 +15,8 @@ export const decibels = (n: number) => (n < 9.95 ? n.toFixed(1).replace(/\.0$/, 
 /** What changed on the dance floor, in dB. Extra drive only makes up for the new direction and place, so it does not count. */
 export const floorChange = (before: Setup, after: Setup) => after.bass - before.bass;
 export const floorSays = (change: number) => (Math.abs(change) < 0.1 ? 'Dance floor unchanged.' : `Dance floor ${decibels(Math.abs(change))} dB ${change < 0 ? 'quieter' : 'louder'}.`);
+/** The same for one bedroom's plan. That one may cost the party something, so it says what the loss is for. */
+export const tradeSays = (change: number) => (change > -0.1 ? floorSays(change) : `For this bedroom the party gives up ${decibels(-change)} dB on the dance floor.`);
 
 /** Who stays awake and gets clearly louder. A plan that lets many sleep can do that to a few, and it has to say so. Empty when there is nobody. */
 export function louderSays(before: Setup, after: Setup, size: SpeakerSize): string {

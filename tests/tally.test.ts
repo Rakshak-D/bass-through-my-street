@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { FEW, TALLY, UNMAPPED, allClear, knowledge } from '../src/tally';
+import { BANDS, bandOf } from '../src/sim/loudness';
+import { FEW, TALLY, UNMAPPED, allClear, knowledge, roomSays } from '../src/tally';
 
 describe('what the page may say about sleep', () => {
   it('knows nothing about a street without buildings, music on or off', () => {
@@ -28,4 +29,18 @@ describe('what the page may say about sleep', () => {
     expect(allClear(FEW - 1, 0)).toContain('cannot tell about the rest');
     expect(allClear(300, 2)).toContain('cannot tell about the rest');
   });
+});
+
+describe('the verdict on one bedroom', () => {
+  it('never argues with the drawing beside it, and names the window', () => {
+    for (let db = 20; db < 100; db += 0.5) for (const open of [true, false]) {
+      const word = bandOf(db).label, says = roomSays(db, open, true);
+      expect(says).toContain(open ? 'window open.' : 'window shut.');
+      expect(/sleep/.test(says)).toBe(word === 'Barely there');
+      expect(/Too loud/.test(says)).toBe(['Hard to sleep', 'Shakes the room'].includes(word));
+    }
+    expect(roomSays(59.9, false, true)).toBe('Below the line with the window shut.');
+    expect(BANDS.map((b) => b.from)).toEqual([75, 60, 48, -Infinity]);
+  });
+  it('says so when there is nothing to hear', () => expect(roomSays(20, true, false)).toBe('The music is off.'));
 });

@@ -1,3 +1,5 @@
+import { bandOf } from './sim/loudness';
+
 /** Where the numbers on screen come from: full waves, a quick guess, nothing yet, or an engine that gave up. */
 export type Basis = 'waves' | 'guess' | 'nothing' | 'failed';
 export type Known = 'empty' | 'off' | 'lost' | 'wait' | 'clear' | 'awake';
@@ -27,3 +29,13 @@ export const FEW = 25;
 export const allClear = (mapped: number, missing: number) => (mapped < FEW || missing
   ? 'No building on this map is over the line, but the map has gaps. I cannot tell about the rest.'
   : 'No building is over the 60 dB line. That line is an estimate, so some people may still wake.');
+
+/**
+ * The verdict on one bedroom, for the music that plays now and the window as it is now. It stands beside
+ * the drawing of the room, so both must say the same. Only a room where bass is barely there may promise sleep.
+ */
+export function roomSays(db: number, open: boolean, on: boolean): string {
+  if (!on) return 'The music is off.';
+  const how = { calm: 'They should sleep', thump: 'Below the line', awake: 'Too loud', shake: 'Too loud' }[bandOf(db).key];
+  return `${how} with the window ${open ? 'open' : 'shut'}.`;
+}
