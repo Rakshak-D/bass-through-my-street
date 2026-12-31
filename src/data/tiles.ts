@@ -44,11 +44,15 @@ const ROADS: Record<string, [RoadKind, number]> = {
 /** Named things that are not buildings. */
 const BESIDE = new Set(['bus', 'railway', 'park', 'parking', 'gate', 'atm', 'playground', 'pitch', 'swimming_pool', 'entrance']);
 const n14 = 2 ** ZOOM;
+/** Map tiles are stretched without end towards the poles: one street there would take hundreds of them. */
+const LAST_LAT = 80;
+export const TOO_FAR = 'Streets this close to a pole are not on this map.';
+/** East of the date line x runs on past the last column, so a street there stays in one piece. `tileBytes` asks for the real column. */
 export function tilesAround([lng, lat]: LngLat, halfMetres = SIZE_M / 2) {
   const dLat = halfMetres / 110_574;
   const dLng = halfMetres / (111_320 * Math.cos((lat * Math.PI) / 180));
   const tx = (l: number) => Math.floor(((l + 180) / 360) * n14);
-  const ty = (l: number) => Math.floor(((1 - Math.asinh(Math.tan((l * Math.PI) / 180)) / Math.PI) / 2) * n14);
+  const ty = (l: number) => Math.max(0, Math.min(n14 - 1, Math.floor(((1 - Math.asinh(Math.tan((l * Math.PI) / 180)) / Math.PI) / 2) * n14)));
   const out: { x: number; y: number }[] = [];
   for (let x = tx(lng - dLng); x <= tx(lng + dLng); x++)
     for (let y = ty(lat + dLat); y <= ty(lat - dLat); y++) out.push({ x, y });
@@ -57,6 +61,8 @@ export function tilesAround([lng, lat]: LngLat, halfMetres = SIZE_M / 2) {
 
 /** Longer than this and the map is not coming. Saying so beats a page that waits for ever. */
 const PATIENCE = 9000;
+/** Nobody else has the tiles that come with the app, so on a slow line it pays to wait for them. */
+const OWN_PATIENCE = 30_000;
 let template: Promise<string> | null = null;
 function tileTemplate() {
   template ??= fetch(TILEJSON, { signal: AbortSignal.timeout(PATIENCE) })
@@ -68,13 +74,13 @@ function tileTemplate() {
 
 /** Tiles shipped with the app, so the demo streets never depend on anyone's server. */
 let saved: Promise<Set<string>> | null = null;
-const savedTiles = () => (saved ??= fetch(`${import.meta.env.BASE_URL}tiles/index.json`, { signal: AbortSignal.timeout(PATIENCE) })
+const savedTiles = () => (saved ??= fetch(`${import.meta.env.BASE_URL}tiles/index.json`, { signal: AbortSignal.timeout(OWN_PATIENCE) })
   .then((r) => { if (!r.ok) throw new Error('No saved list.'); return r.json(); }).then((l: string[]) => new Set(l)).catch(() => { saved = null; return new Set<string>(); }));
 
 /** Asks again, twice, when a server is busy or stumbles. Anything else is a real answer. */
-async function politely(url: string): Promise<Uint8Array> {
+async function politely(url: string, patience = PATIENCE): Promise<Uint8Array> {
   for (let go = 0; ; go++) {
-    const r = await fetch(url, { signal: AbortSignal.timeout(PATIENCE) });
+    const r = await fetch(url, { signal: AbortSignal.timeout(patience) });
     if (r.ok) return new Uint8Array(await r.arrayBuffer());
     if (go === 2 || !(r.status === 429 || r.status >= 500)) throw new Error(`Map tile answered ${r.status}`);
     const asked = Number(r.headers.get('retry-after'));
@@ -83,11 +89,12 @@ async function politely(url: string): Promise<Uint8Array> {
 }
 
 const cache = new Map<string, Promise<Uint8Array>>();
-function tileBytes(x: number, y: number) {
+function tileBytes(column: number, y: number) {
+  const x = ((column % n14) + n14) % n14;
   const key = `${x}-${y}`;
   let job = cache.get(key);
   if (!job) {
-    const mine = () => politely(`${import.meta.env.BASE_URL}tiles/${key}.bin`).then((b) => { if (!readable(b)) throw new Error('A saved tile is broken.'); return b; });
+    const mine = () => politely(`${import.meta.env.BASE_URL}tiles/${key}.bin`, OWN_PATIENCE).then((b) => { if (!readable(b)) throw new Error('A saved tile is broken.'); return b; });
     const theirs = async () => politely((await tileTemplate()).replace('{z}', `${ZOOM}`).replace('{x}', `${x}`).replace('{y}', `${y}`)).then((b) => { if (!readable(b)) throw new Error('That was not a map tile.'); return b; });
     // Saved tiles first. If one is broken the map service has it, and if the service is down it may still be saved.
     job = savedTiles().then((list) => (list.has(key) ? mine().catch(theirs) : theirs().catch((e) => (list.size ? Promise.reject(e) : mine().catch(() => Promise.reject(e))))));
@@ -106,6 +113,7 @@ function readable(b: Uint8Array) {
 export class NoMap extends Error {}
 
 export async function loadStreet(center: LngLat): Promise<StreetData> {
+  if (Math.abs(center[1]) > LAST_LAT) throw new Error(TOO_FAR);
   const tiles = tilesAround(center, CITY_M), got = await Promise.allSettled(tiles.map(({ x, y }) => tileBytes(x, y)));
   const [here] = tilesAround(center, 0), middle = got[tiles.findIndex((t) => t.x === here!.x && t.y === here!.y)]!;
   // Without the piece you are standing on there is no street to show.
