@@ -63,11 +63,15 @@ export class Search {
       // An empty box asks for nothing, so only a row somebody went to is opened.
       if (!this.about && this.chosen < 0) return box.focus();
       // Nothing here is spelled like that. Hear what Photon says before opening a guess, but not for ever.
-      if (this.chosen < 0 && this.items[0]?.guess && this.ask) {
+      const none = !this.items.length;
+      if (this.chosen < 0 && this.ask && (none || this.items[0]!.guess)) {
         const mine = this.turn;
         clearTimeout(this.timer);
-        await Promise.race([this.ask(), new Promise((r) => setTimeout(r, 2500))]);
+        if (none) this.note('Looking…');
+        await Promise.race([this.ask(), ...(none ? [] : [new Promise((r) => setTimeout(r, 2500))])]);
         if (mine !== this.turn) return;
+        // Something else altogether is for them to choose, not for Enter to open.
+        if (none && this.items[0] && fit(this.about, this.items[0]) > Fit.Words) return;
       }
       const pick = this.items[Math.max(0, this.chosen)];
       if (pick) this.pick(pick);

@@ -107,3 +107,19 @@ test('a place list that does not come holds nothing up, and joins in when it lan
   land();
   await expect(rows.first()).toContainText('Koramangala');
 });
+
+test('Enter opens the online answer when the place list has not come yet, but never something else altogether', async ({ page, context }) => {
+  await alone(page);
+  await photon(page, { 'HSR Layout': [suburb('HSR Layout', 77.6389, 12.9116)], 'Xqzwv Road': [suburb('Quarry Road', 77.6, 12.9)] }, 300);
+  await context.route('**/places.txt', () => undefined);
+  await ready(page);
+  const box = page.locator('#q'), rows = page.locator('#results').getByRole('option');
+  await box.fill('Xqzwv Road');
+  await box.press('Enter');
+  await expect(rows).toHaveText([/Quarry Road/]);
+  await expect(box).toHaveValue('Xqzwv Road');
+  await box.fill('HSR Layout');
+  await box.press('Enter');
+  await expect(box).toHaveValue('');
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('streets-visited')!)[0].title)).toBe('HSR Layout');
+});
