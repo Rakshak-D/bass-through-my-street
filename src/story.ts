@@ -70,9 +70,9 @@ export async function tell(stage: Stage, box: HTMLElement): Promise<void> {
     stage.close();
     says('Turn it down and the party dies. So aim it.');
     await wait(2600);
-    says('Two speakers. The back one plays upside down and 4 milliseconds late. Behind them, the bass cancels.');
+    says('Two speakers. The back one plays upside down and 4 milliseconds late. Behind them, the bass mostly cancels.');
     await during(4600, stage.sweep(3000));
-    says('The dancers hear the same party. Watch the windows.');
+    says('On average, the dance floor is just as loud. Watch the windows.');
     await during(6000, stage.present(after));
     says('Back in that bedroom.');
     stage.visit(home);

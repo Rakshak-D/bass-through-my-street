@@ -3,7 +3,7 @@ import { BASS_HZ, SOUND_SPEED } from './level';
 
 /**
  * Two subwoofers working as a team. The one behind plays the same beat upside down and
- * a moment late, so behind the pair the two cancel and in front they add up.
+ * a moment late, so behind the pair the two mostly cancel and in front they add up.
  */
 export const SPACING_M = 1.4;
 /** How long sound takes from one box to the other. */

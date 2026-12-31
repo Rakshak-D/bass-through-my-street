@@ -11,7 +11,7 @@ export interface Row { street: string; size: SpeakerSize; buildings: number; bef
 /**
  * The numbers in the README: two subwoofers at full bass, standing where the app first puts them.
  * "Aimed" only turns them on the spot (16 headings). "Planned" is what Save their sleep answers.
- * Both hold the dance floor exactly as loud as the same two boxes stacked together, or say what it lost.
+ * Both hold the dance floor just as loud, on average, as the same two boxes stacked together, or say what it lost.
  */
 export async function benchmark(which = DEMOS.map((_, i) => i), sizes: SpeakerSize[] = ['dj', 'wedding']): Promise<Row[]> {
   const solver = new WaveSolver(), rows: Row[] = [];

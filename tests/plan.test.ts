@@ -66,7 +66,7 @@ describe('the plan in words', () => {
     expect(last(setup(300, 300, null), setup(300, 317, null, 2.1))).toBe('Set the bass 2.1 dB above full volume: less reaches the dancers there.');
   });
   it('says honestly what the dance floor lost', () => {
-    expect(floorSays(floorChange(setup(1, 1, null), setup(1, 1, 90, 2.2)))).toBe('Dance floor unchanged.');
+    expect(floorSays(floorChange(setup(1, 1, null), setup(1, 1, 90, 2.2)))).toBe('Dance floor: same average loudness.');
     expect(floorSays(floorChange(setup(1, 1, null), setup(1, 1, 90, 2.2, -0.6)))).toBe('Dance floor 0.6 dB quieter.');
     expect(tradeSays(-5.5)).toBe('For this bedroom the party gives up 5.5 dB on the dance floor.');
     expect(tradeSays(0)).toBe(floorSays(0));

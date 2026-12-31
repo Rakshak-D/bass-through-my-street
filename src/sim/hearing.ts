@@ -32,7 +32,7 @@ export function hearing(ear: Ear, db: number, level: number, metresAway: number)
   const detour = Math.max(0, 10 ** (lost / 10) - 3) * (wave(EAR_HZ[0]) / 20);
   const behind = (hz: number) => (detour ? Math.min(38, 10 * Math.log10(3 + (20 / wave(hz)) * detour)) : lost);
   const duller = EAR_HZ.map((hz, i) => (ear === 'street' ? 0 : Math.max(0, behind(hz) - lost) + (AIR[i]! - AIR[0]!) * d + PANE[ear][i]!)) as Heard['duller'];
-  // True to life: 10 dB less in that room is 10 dB less in your ears. Only the top is held at a safe volume.
+  // 10 dB less in that room is 10 dB less in your ears, for the whole song. Real aiming takes that from the bass only. The top is held back, but how loud it gets is up to whoever sets the volume.
   const gainDb = ear === 'street' ? -2 + db : Math.max(-70, Math.min(-3, db - 91));
   const echo = ear === 'street' ? 0.04 : Math.min(0.75, 0.08 + d / 320 + lost / 60) * (ear === 'closed' ? 0.6 : 1);
   return { duller, gainDb, echo, rattle: ear === 'street' || ear === 'roof' ? 0 : Math.min(1, Math.max(0, (db - 72) / 16)) };

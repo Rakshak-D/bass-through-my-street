@@ -14,12 +14,12 @@
 <meta property="og:image" content="https://bass-through-my-street-mocha.vercel.app/preview.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="A real street at night. A heart-shaped bass field points at the dance floor while the buildings behind it go dark.">
+<meta property="og:image:alt" content="A real street at night. A heart-shaped bass field covers the dance floor, and many buildings around it are blue, the colour of sleep.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Bass Through My Street">
 <meta name="twitter:description" content="Same party. Same loudness on the dance floor. Bass aimed away from the bedrooms.">
 <meta name="twitter:image" content="https://bass-through-my-street-mocha.vercel.app/preview.jpg">
-<meta name="twitter:image:alt" content="A real street at night. A heart-shaped bass field points at the dance floor while the buildings behind it go dark.">
+<meta name="twitter:image:alt" content="A real street at night. A heart-shaped bass field covers the dance floor, and many buildings around it are blue, the colour of sleep.">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 </head>
 <body class="opening">
@@ -126,23 +126,15 @@
 
 <dialog id="truth" aria-labelledby="truth-title">
   <h2 id="truth-title" tabindex="-1" autofocus>How true is this?</h2>
-  <p><strong>Use it to compare spots, not as a decibel reading or legal evidence.</strong></p>
-  <p>The waves are really calculated. Your graphics card solves the wave equation on a flat (2D) map, around the real building outlines on OpenStreetMap, slowed down five times so you can see it.</p>
-  <button type="button" id="check" class="big plain">Test the wave engine on this device</button>
-  <p id="checked" role="status" hidden></p>
-  <h3>How aiming works</h3>
-  <p>Two subwoofers stand 1.4 m apart. The back one plays upside down (reversed polarity) and 4.1 milliseconds late. Behind them the two waves cancel. In front they add up. Sound crews call it a cardioid pair.</p>
-  <p>Before and after always use the same two boxes, and the app compares them with the dance floor equally loud. If the floor has to give something up, it says how much.</p>
+  <p><strong>Use it to compare spots, not as a decibel reading or legal evidence.</strong> It has not been checked on a real street yet.</p>
+  <p>Before and after always use the same speakers, and the dance floor is just as loud on average. At any one spot the bass can still be louder or quieter than before. If the whole floor has to give something up, the card says how much.</p>
   <h3>What is estimated</h3>
   <ul>
-    <li>Bass climbing over rooftops (the screening formula in ISO 9613-2:1996) and many building heights.</li>
-    <li>Speaker strength, how much a window blocks, and how well two real boxes match. The back one is taken to be 1 dB weaker.</li>
-    <li>Each building counts once, however many people live in it. It counts as awake at 60 dB of bass in the room with the window open. That limit is my choice: people differ.</li>
-    <li>The dance floor number is an average over the circle, from the same calculation. It is not a reading.</li>
-    <li>Waves are drawn brighter far away than they really are, or you would not see them. Building colours and counts are not boosted.</li>
+    <li><strong>Who is awake.</strong> Each mapped building counts once, home or shop, however many people are in it. It counts as awake at 60 dB of bass in the room with the window open. That line is my choice. Some people are disturbed by much less.</li>
+    <li><strong>Speakers and windows.</strong> I assume 100, 112 and 124 dB of bass at 1 m for the three sizes. An open window takes away 10 dB, a shut one 18 dB. Yours will differ, and so will the counts. With speakers up to 6 dB weaker or stronger, the DJ plan for Indiranagar still wakes 45 to 58% fewer buildings.</li>
+    <li><strong>Building heights.</strong> Most are a guess. When the map has none, a building counts as about 5 m tall, so counts for big speakers may be too high.</li>
+    <li><strong>What you hear.</strong> The preview turns the whole song down. Real aiming lowers only the bass: voices and treble stay as loud as they were. Start with your own volume low.</li>
     <li>While the speaker is moving you see a quick guess. The full waves run when it stops.</li>
-    <li>In your headphones, 10 dB less in a room is 10 dB less in your ears. Only the very top is held back, so nothing hurts.</li>
-    <li>From the road, waves stand up so you can see them pass. Real sound squeezes air. It does not pile up like water.</li>
     <li>Cars, lamps, water tanks, dancers and window lights are decoration.</li>
   </ul>
   <button type="button" id="draw-too" class="big plain">My building is missing. Add it</button>
@@ -153,11 +145,23 @@
   <ul>
     <li><strong>OpenFreeMap</strong> gets the numbers of the map squares around a street. Together they show where it is to about 1 km, sometimes closer. Squares also load while you drive, and while you rest on a search suggestion.</li>
     <li><strong><a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a></strong> gets the place to within about 11 km, for the clock and temperature.</li>
-    <li><strong>Photon</strong> gets what you type in the search box as soon as you pause after four letters or more, even if a built-in place already fits. The same goes for “Find one bedroom”. Shorter words are sent only if you press “Search every street”, or Enter when nothing fits. With the words goes the place on the map, to within about 11 km. “Wedding halls near here” sends only the place, to within about 1 km.</li>
-    <li><strong>Nominatim</strong> (OpenStreetMap) gets the words only. It is asked if you press “Search every street”, or Enter when nothing fits, and Photon finds nothing or does not answer.</li>
+    <li><strong>Photon</strong> gets what you type in the search box as soon as you pause after four letters or more, even if a built-in place already fits, and also for “Find one bedroom”. Shorter words go only if you press “Search every street”, or Enter when nothing fits. It also gets the place on the map to within about 11 km. “Wedding halls near here” sends only the place, to within about 1 km.</li>
+    <li><strong>Nominatim</strong> (OpenStreetMap) gets only the words, after one of those two presses, if Photon finds nothing or does not answer.</li>
   </ul>
   <p>The exact spot is kept in this page’s own link, so anyone you send the link to can see it. The last three places you picked in the search stay in this browser.</p>
   <p class="fine">Built-in place names from <a href="https://www.geonames.org" target="_blank" rel="noopener">GeoNames</a>, clock and weather from Open-Meteo (both CC BY 4.0).</p>
+  <h3>How aiming works</h3>
+  <p>Two subwoofers stand 1.4 m apart. The back one plays upside down (reversed polarity) and 4.1 milliseconds late. Behind them the two waves mostly cancel. In front they add up. Sound crews call it a cardioid pair. No two boxes match, so the back one is taken to be 1 dB weaker.</p>
+  <p>The heart on the ground shows the pair in open air. The buildings show what the walls do to it.</p>
+  <h3>How the waves are worked out</h3>
+  <p>Your graphics card really solves the wave equation, on a flat (2D) map with the building outlines from OpenStreetMap. You see it five times slower.</p>
+  <button type="button" id="check" class="big plain">Test the wave engine on this device</button>
+  <p id="checked" role="status" hidden></p>
+  <ul>
+    <li>Bass climbing over rooftops is a formula, not a wave: the screening formula in ISO 9613-2:1996. It starts at the 63 Hz band (about 45 to 90 Hz), so deeper bass is outside it. A newer edition came out in 2024.</li>
+    <li>Waves are drawn brighter far away than they really are, or you would not see them. Building colours and counts are not boosted.</li>
+    <li>From the road, waves stand up so you can see them pass. Real sound does not pile up like water.</li>
+  </ul>
   <button type="button" id="story-too" class="big plain">Watch the story</button>
   <button type="button" id="truth-close" class="big">Back to the street</button>
 </dialog>

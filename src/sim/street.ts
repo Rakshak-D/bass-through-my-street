@@ -45,7 +45,7 @@ export interface Plan {
   reading: Reading;
   /** Where people dance afterwards: the same place, unless the whole party had to move. */
   floor: Floor;
-  /** Extra drive the speakers need, in dB, so the dance floor is exactly as loud as before. */
+  /** Extra drive the speakers need, in dB, so the dance floor is as loud on average as before. */
   lift: number;
   /** What the dance floor gives up after that, in dB, so nobody new wakes and the chosen home sleeps. */
   down: number;
@@ -83,7 +83,7 @@ export function turnDown(before: ArrayLike<number>, after: ArrayLike<number>, si
   return Math.max(0, down);
 }
 
-/** What a setup does to everybody once its dance floor is just as loud as before. `rise` is the most that anybody who stays awake gets louder. */
+/** What a setup does to everybody once its dance floor is just as loud on average as before. `rise` is the most that anybody who stays awake gets louder. */
 export function judge(before: Reading, was: number, after: Reading, is: number, ask: Ask) {
   const lift = was - is, level = after.level.map((l) => l + lift);
   const down = turnDown(before.level, level, ask.size, ask.trim, ask.protect, ask.pane, ask.goal);
@@ -320,7 +320,7 @@ export class Street {
    * The same party, kinder to the street. It tries, in the order that costs the party least: turning
    * the speakers, standing them elsewhere around the same dance floor, and, only for one home that is
    * still awake, moving the whole party up to 45 metres. Every setup is compared with the dance floor
-   * just as loud as before, so nothing is ever won by playing quieter.
+   * just as loud on average as before, so nothing is ever won by playing quieter.
    *
    * The steps never depend on how fast this device is, so everybody gets the same answer.
    */

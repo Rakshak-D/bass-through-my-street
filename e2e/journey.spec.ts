@@ -18,7 +18,7 @@ test('drop the bass, save their sleep, compare, and share it', async ({ page }) 
   await page.locator('#save').click();
   const card = page.locator('#result');
   await expect(card).toBeVisible({ timeout: test.info().timeout * 0.6 });
-  await expect(card).toContainText('Dance floor unchanged');
+  await expect(card).toContainText('Dance floor: same average loudness.');
   const [before, after] = (await card.innerText()).match(/\d+/g)!.map(Number);
   expect(after!).toBeLessThan(before! * 0.8);
   await expect.poll(() => count(page)).toBe(after);

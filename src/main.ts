@@ -64,7 +64,7 @@ interface State {
   sent: boolean; expecting: boolean;
   /** Where people dance, and whether somebody put it there by hand. */
   floor: Floor; placed: boolean;
-  /** Which way a pair of subwoofers faces, and the extra drive that keeps the dance floor as loud as before. */
+  /** Which way a pair of subwoofers faces, and the extra drive that keeps the dance floor as loud on average as before. */
   heading: Heading; lift: number;
   /** What every building hears as drawn right now, extra drive included. */
   seen: Float32Array | null;
