@@ -1,7 +1,7 @@
-import { findPlaces, fold, warmPlaces } from './data/gazetteer';
+import { findPlaces, fold, warmPlaces, ways } from './data/gazetteer';
 import { DEMOS, askHalls, askNominatim, askPhoton, parseCoordinates, type Found } from './data/places';
 import { Recent } from './sim/engine';
-import { metres, type LngLat } from './sim/geo';
+import type { LngLat } from './sim/geo';
 
 const ICON: Record<NonNullable<Found['kind']>, string> = {
   city: '<path d="M4 21V9l6-3v15M10 21h10V11l-6-3M7 12v.01M7 16v.01M14 13v.01M14 17v.01M17 13v.01M17 17v.01"/>',
@@ -14,16 +14,22 @@ const ICON: Record<NonNullable<Found['kind']>, string> = {
 };
 const KEPT = 'streets-visited';
 const NONE = 'No street found. Try the area and the city.';
+/** The streets that come with the app, at the very spot their numbers were measured. */
+const SAVED: Found[] = DEMOS.map((d) => ({ title: d.name.split(', ')[0]!, detail: d.name.split(', ')[1] ?? 'Karnataka', at: d.center, kind: 'area' }));
+/** Something to pick. A guess only fits if a slip of the finger is forgiven. */
+type Hit = Found & { guess?: boolean };
 
 /** The search box: suggestions from the first letter, arrow keys, and no waiting on anyone's server. */
 export class Search {
-  private items: Found[] = [];
+  private items: Hit[] = [];
   /** The text these suggestions belong to. */
   private about = '';
   private chosen = -1;
   private online: AbortController | null = null;
   private asked = new Recent<Found[]>(40);
   private timer = 0;
+  /** Puts these words to Photon now instead of after a pause. Asking twice waits for the same answer. */
+  private ask: (() => Promise<void>) | null = null;
   private warm = 0;
   private troubled = 0;
   private lastAsked = -1e9;
@@ -52,10 +58,18 @@ export class Search {
       if (this.about !== box.value.trim()) await this.type();
       // Still an answer to older words: a newer look is on its way.
       if (this.about !== box.value.trim()) return;
+      // An empty box asks for nothing, so only a row somebody went to is opened.
+      if (!this.about && this.chosen < 0) return box.focus();
+      // Nothing here is spelled like that. Hear what Photon says before opening a guess, but not for ever.
+      if (this.chosen < 0 && this.items[0]?.guess && this.ask) {
+        const mine = this.turn;
+        clearTimeout(this.timer);
+        await Promise.race([this.ask(), new Promise((r) => setTimeout(r, 2500))]);
+        if (mine !== this.turn) return;
+      }
       const pick = this.items[Math.max(0, this.chosen)];
       if (pick) this.pick(pick);
-      else if (box.value.trim()) void this.askEveryone();
-      else box.focus();
+      else void this.askEveryone();
     });
     // Tabbing away closes the list as well.
     box.closest('.sign')!.addEventListener('focusout', (e) => { const to = (e as FocusEvent).relatedTarget as Element | null; if (to && !to.closest('.sign')) this.close(); });
@@ -96,8 +110,9 @@ export class Search {
     const text = this.box.value.trim(), mine = ++this.turn;
     this.online?.abort();
     clearTimeout(this.timer);
+    this.ask = null;
     if (!text && this.bed) return this.note('Type it here, or just press their building.');
-    if (!text) return this.showStart([...past(), ...DEMOS.map((d) => ({ title: d.name.split(', ')[0]!, detail: d.name.split(', ')[1] ?? 'Karnataka', at: d.center, kind: 'area' as const }))].slice(0, 6));
+    if (!text) return this.showStart([...past(), ...SAVED].slice(0, 6));
     const typed = parseCoordinates(text);
     if (typed) return this.show([{ title: 'This exact spot', detail: `${typed[1]}, ${typed[0]}`, at: typed, kind: 'area' }]);
     const near = this.world.near();
@@ -105,21 +120,24 @@ export class Search {
     if (mine !== this.turn) return;
     const own = merge(this.roads(text), places);
     const cached = this.asked.get(fold(text));
-    this.show(cached ? merge(own, cached) : own, text);
+    this.show(rank(text, near, own, cached), text);
     if (cached || text.length < 4 || performance.now() < this.troubled) return;
     // Streets and landmarks come from Photon, a shared free service: asked late, and not again for words it has just answered.
-    this.timer = window.setTimeout(async () => {
+    let asking: Promise<void> | null = null;
+    const ask = async () => {
       const job = (this.online = new AbortController());
       const late = setTimeout(() => job.abort('late'), 3500);
       try {
         const found = await askPhoton(text, near, job.signal);
         this.asked.set(fold(text), found);
-        if (mine === this.turn) this.show(merge(own, found), text);
+        if (mine === this.turn) this.show(rank(text, near, own, found), text);
       } catch {
         // Slow or down: leave it alone for a while. The built-in list still works.
         if (!job.signal.aborted || job.signal.reason === 'late') this.troubled = performance.now() + 45_000;
       } finally { clearTimeout(late); }
-    }, 350);
+    };
+    this.ask = () => (asking ??= ask());
+    this.timer = window.setTimeout(this.ask, 350);
   }
 
   /** Before anything is typed: somewhere to begin, and the halls around here. */
@@ -146,19 +164,19 @@ export class Search {
   private roads(text: string): Found[] {
     const q = fold(text), out: Found[] = [], best = new Map<string, { name: string; at: LngLat; far: number }>();
     if (q.length < 2) return out;
-    const here = flat(this.world.near());
+    const here = this.world.near(), exact = (name: string) => Number(fold(name) === q);
     // A name like 1st Cross Road comes up all over town. The nearest stretch is the one they mean.
     for (const { text: name, line } of this.world.roads()) {
       const f = fold(name);
       if (!(f.startsWith(q) || f.includes(` ${q}`))) continue;
       for (const at of line) {
-        const far = metres(here, flat(at));
+        const far = km(here, at);
         if (far < (best.get(f)?.far ?? Infinity)) best.set(f, { name, at, far });
       }
     }
     const seen = new Set(best.keys());
-    for (const { name, at } of [...best.values()].sort((a, b) => a.far - b.far).slice(0, 2)) out.push({ title: name, detail: 'On this map', at, kind: 'road' });
-    for (const { name, at, hall } of this.world.known()) {
+    for (const { name, at } of [...best.values()].sort((a, b) => exact(b.name) - exact(a.name) || a.far - b.far).slice(0, 2)) out.push({ title: name, detail: 'On this map', at, kind: 'road' });
+    for (const { name, at, hall } of [...this.world.known()].sort((a, b) => exact(b.name) - exact(a.name))) {
       const f = fold(name);
       if (seen.has(f) || !(f.startsWith(q) || f.includes(` ${q}`))) continue;
       seen.add(f);
@@ -206,7 +224,9 @@ export class Search {
     this.list.hidden = false;
   }
 
-  private show(items: Found[], text = '', more = true) {
+  private show(items: Hit[], text = '', more = true) {
+    // An answer that comes in late must not take away the row somebody has already gone to.
+    const kept = this.about === this.box.value.trim() ? this.items[this.chosen] : undefined;
     this.items = items.slice(0, 7);
     this.about = this.box.value.trim();
     this.chosen = -1;
@@ -241,6 +261,8 @@ export class Search {
     this.list.hidden = !rows.length;
     this.box.setAttribute('aria-expanded', `${!!rows.length}`);
     this.box.removeAttribute('aria-activedescendant');
+    const still = this.items.findIndex((f) => kept && same(f, kept));
+    if (still >= 0) this.choose(still);
   }
 
   private choose(i: number) {
@@ -269,9 +291,45 @@ function past(): Found[] {
   } catch { return []; }
 }
 
-const flat = ([lng, lat]: LngLat) => ({ x: (lng * 111_320 * Math.cos((lat * Math.PI) / 180)) / 0.7, y: (lat * 110_574) / 0.7 });
-export function merge(first: Found[], then: Found[]): Found[] {
+/** Kilometres between two places, close enough for telling places apart. */
+const km = (a: LngLat, b: LngLat) => Math.hypot((a[0] - b[0]) * 111.32 * Math.cos(((a[1] + b[1]) * Math.PI) / 360), (a[1] - b[1]) * 110.574);
+const same = (a: Found, b: Found) => fold(a.title) === fold(b.title) && km(a.at, b.at) < 2.5;
+export function merge<T extends Found>(first: T[], then: T[]): T[] {
   const out = [...first];
-  for (const f of then) if (!out.some((o) => fold(o.title) === fold(f.title) && metres(flat(o.at), flat(f.at)) < 2500)) out.push(f);
+  for (const f of then) if (!out.some((o) => same(o, f))) out.push(f);
   return out;
+}
+
+/** "Jaya nagar" and "Jayanagar" are the same name. */
+const tight = (s: string) => fold(s).replaceAll(' ', '');
+/** How well a name fits what was typed, best first: the name itself, but for a space, its beginning, all the words somewhere, a guess, something else. */
+const enum Fit { Name, Spaced, Start, Words, Guess, Other }
+function fit(text: string, f: Hit): Fit {
+  const names = [f.title, `${f.title} ${f.detail}`], full = ` ${fold(names[1]!)}`;
+  const n = Math.min(...ways(fold(text)).map(({ q, whole }) => {
+    const t = tight(q);
+    if (whole && names.some((n) => fold(n) === q)) return Fit.Name;
+    if (whole && names.some((n) => tight(n) === t)) return Fit.Spaced;
+    if (tight(f.title).startsWith(t)) return Fit.Start;
+    return q.split(' ').every((w) => full.includes(` ${w}`)) ? Fit.Words : Fit.Other;
+  }));
+  return f.guess && n > Fit.Spaced ? Fit.Guess : n;
+}
+
+/**
+ * Everything found, with what was typed on top, whoever found it. A saved street goes first when its name
+ * is typed, unless another place of that name is close to the map: somebody in Nagpur means their own Indiranagar.
+ */
+export function rank(text: string, near: LngLat, own: Hit[], online: Found[] = []): Hit[] {
+  const q = fold(text), others = [...own.filter((f) => !f.guess), ...online];
+  const saved = SAVED.filter((s) => { const f = fit(q, s); return f <= Fit.Spaced || (f === Fit.Start && q.length > 3); });
+  // Photon knows an "Indira Nagar" in every big city, so its answers count only when they are spelled as typed.
+  const rival = (s: Found) => others.some((f) => km(near, f.at) < 40 && km(s.at, f.at) > 5 && (fold(f.title) === q || (own.includes(f) && tight(f.title) === tight(s.title))));
+  // Of two places with the same name a big city wins, then the one in this town. A small far one may only be a word half typed.
+  const order = (f: Hit) => { const n = fit(q, f), far = f.kind !== 'city' && km(near, f.at) > 40; return n > Fit.Spaced || !far ? n : q.length > 4 ? n + 0.2 : Fit.Start; };
+  const place = new Map<Hit, number>();
+  for (const f of saved) place.set(f, rival(f) ? order(f) + 0.1 : -1);
+  for (const f of own) place.set(f, Math.min(f.guess ? Fit.Guess : Fit.Words, order(f)));
+  for (const f of online) place.set(f, order(f));
+  return merge(saved, [...others, ...own.filter((f) => f.guess)]).sort((a, b) => place.get(a)! - place.get(b)!);
 }

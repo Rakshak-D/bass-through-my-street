@@ -1,6 +1,6 @@
 import type { LngLat } from '../sim/geo';
 
-export interface Place { title: string; detail: string; at: LngLat; kind: 'city' | 'area' }
+export interface Place { title: string; detail: string; at: LngLat; kind: 'city' | 'area'; /** Only found by allowing for a slip of the finger. */ guess?: boolean }
 
 const OLD_NAMES: [string, string][] = [
   ['bangalore', 'bengaluru'], ['bombay', 'mumbai'], ['calcutta', 'kolkata'], ['madras', 'chennai'], ['mysore', 'mysuru'], ['shimoga', 'shivamogga'],
@@ -8,8 +8,17 @@ const OLD_NAMES: [string, string][] = [
   ['allahabad', 'prayagraj'], ['pondicherry', 'puducherry'], ['vizag', 'visakhapatnam'], ['benares', 'varanasi'], ['banaras', 'varanasi'], ['hubli', 'hubballi'],
   ['belgaum', 'belagavi'], ['gulbarga', 'kalaburagi'], ['bellary', 'ballari'], ['bijapur', 'vijayapura'], ['tumkur', 'tumakuru'], ['calicut', 'kozhikode'],
   ['trichur', 'thrissur'], ['quilon', 'kollam'], ['alleppey', 'alappuzha'], ['trichy', 'tiruchirappalli'], ['new delhi', 'delhi'],
+  // Spelled this way so often that shops and roads all over the world carry the slip in their name.
+  ['banglore', 'bengaluru'], ['bangaluru', 'bengaluru'], ['hydrabad', 'hyderabad'],
 ];
-export const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+/** The same name however it is typed. Accents go, but the vowel signs of Indian scripts stay: without them बूंदी and बांदा are one word. */
+export const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f\u200c\u200d]/g, '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
+/** What was typed, then the same with today's name for an old one. `whole` is false while the old name is still being typed. */
+export const ways = (q: string) => {
+  const words = q.split(' '), out = [{ q, whole: true }];
+  for (const [old, now] of OLD_NAMES) for (const w of words) if (w.length > 3 && old.startsWith(w)) out.push({ q: words.map((t) => (t === w ? now : t)).join(' '), whole: w === old });
+  return out;
+};
 
 /**
  * Thirty thousand places, searched on every keystroke. All names live in one
@@ -70,12 +79,17 @@ export class Gazetteer {
         }
       }
     };
-    take(words, 0);
-    for (const [old, now] of OLD_NAMES) for (const w of words) if (w.length > 3 && old.startsWith(w)) take(words.map((t) => (t === w ? now : t)), 24);
+    for (const [i, way] of ways(q).entries()) {
+      take(way.q.split(' '), i ? 24 : 0);
+      // The very name that was typed is always on the list, however small the place. Four letters may still be a beginning.
+      const want = `\n${way.q}\t`;
+      for (let at = way.whole && q.length > 4 ? this.text.indexOf(want) : -1; at >= 0; at = this.text.indexOf(want, at + 1)) this.keep(scores, this.row(at), near, 120);
+    }
     // "Jaya nagar" and "Jayanagar" are the same place.
     if (words.length > 1) take([words.join('')], 8);
+    const real = new Set(scores.keys());
     if (scores.size < 3 && q.length > 3) this.forgive(q, near, scores);
-    return [...scores].sort((a, b) => b[1] - a[1]).slice(0, most).map(([i]) => this.place(i));
+    return [...scores].sort((a, b) => Number(real.has(b[0])) - Number(real.has(a[0])) || b[1] - a[1]).slice(0, most).map(([i]) => (real.has(i) ? this.place(i) : { ...this.place(i), guess: true }));
   }
 
   private keep(scores: Map<number, number>, i: number, near: LngLat, score: number) {
@@ -84,14 +98,16 @@ export class Gazetteer {
     if (total > (scores.get(i) ?? -1)) scores.set(i, total);
   }
 
-  /** Nothing fits, so allow a slip or two of the finger. */
+  /** Nothing fits, so allow a slip or two of the finger. Never in a number or in initials: 5th Block is not 8th Block, and HSR is not HBR. */
   private forgive(q: string, near: LngLat, scores: Map<number, number>) {
     const slips = q.length > 7 ? 2 : 1;
-    const want = `\n${q[0]}`;
+    const want = `\n${q[0]}`, numbers = q.match(/\p{N}+/gu) ?? [], short = q.split(' ').filter((w) => w.length < 4);
     for (let at = this.text.indexOf(want); at >= 0; at = this.text.indexOf(want, at + 1)) {
       const end = this.text.indexOf('\t', at), name = this.text.slice(at + 1, end);
       const off = slipsIn(q, name, slips);
-      if (off <= slips) this.keep(scores, this.row(at), near, 20 - off * 8);
+      if (off > slips) continue;
+      const theirs = name.match(/\p{N}+/gu) ?? [], joined = name.replaceAll(' ', '');
+      if (numbers.every((n, i) => theirs[i] === n) && short.every((w) => joined.includes(w))) this.keep(scores, this.row(at), near, 20 - off * 8);
     }
   }
 }
