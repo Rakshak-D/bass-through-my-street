@@ -196,7 +196,8 @@ async function visitStreet(center: LngLat, place: string, wish: Wish): Promise<b
   const bird = { center: to, zoom: small() ? 16.3 : 17.05, pitch: 54, bearing: -22 };
   // The very first picture is from the middle of the road, facing the speaker, with everyone asleep.
   const view = !started && !link && !calmMotion ? state!.street.view(state!.street.stand(to) ?? { x: N / 2, y: N / 2 }) : null;
-  if (!(view && view.far > 30)) document.body.classList.remove('opening');
+  // Another street picked before the first press gets an opening of its own: that press only lifts the camera when this is set.
+  document.body.classList.toggle('opening', !!view && view.far > 30);
   if (view && view.far > 30) {
     const box = city.place(to), eye = city.place(toLngLat(state!.street.frame, view));
     city.patch = { x: (box.x + eye.x) / 2, y: (box.y + eye.y) / 2 };

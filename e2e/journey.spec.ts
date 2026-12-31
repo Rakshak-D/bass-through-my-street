@@ -57,3 +57,55 @@ test('the story can be skipped, and a broken link still opens a street', async (
   await page.locator('#start').click();
   await expect.poll(() => count(page)).toBeGreaterThan(0);
 });
+
+/** Picks one of the streets saved in the app from the list under the search box. */
+const pick = async (page: Page, name: string) => { await page.locator('#q').click(); await page.locator('#results').getByRole('option', { name }).click(); };
+/** The plan search refuses to begin while the camera is still down on the road, so once it begins the camera has landed. */
+const landed = async (page: Page) => {
+  await expect.poll(() => count(page)).toBeGreaterThan(0);
+  await page.locator('#save').click();
+  await expect(page.locator('#save')).toContainText(/Aiming|Trying spots/);
+};
+
+test('streets searched before the start open on the road, and the party there works', async ({ page }) => {
+  test.slow();
+  const faults: string[] = [];
+  page.on('pageerror', (e) => faults.push(e.message));
+  await alone(page);
+  await ready(page);
+  for (const name of ['Karol Bagh', 'Dadar']) {
+    await pick(page, name);
+    await expect(page.locator('#q')).toHaveAttribute('placeholder', new RegExp(name));
+    await expect(page.locator('body')).toHaveClass(/opening/);
+  }
+  await page.locator('#start').click();
+  await landed(page);
+  await expect(page.locator('#result')).toBeVisible({ timeout: test.info().timeout * 0.6 });
+  expect(faults).toEqual([]);
+});
+
+test('"use my location" before the start opens that street', async ({ page, context }) => {
+  const faults: string[] = [];
+  page.on('pageerror', (e) => faults.push(e.message));
+  await context.grantPermissions(['geolocation']);
+  await context.setGeolocation({ latitude: 13.9299, longitude: 75.5681 });
+  await alone(page);
+  await ready(page);
+  await page.locator('#locate').click();
+  await expect(page.locator('#q')).toHaveAttribute('placeholder', 'My street');
+  await page.locator('#start').click();
+  await landed(page);
+  expect(faults).toEqual([]);
+});
+
+test('a street searched right after the start opens while the camera is still on the road', async ({ page }) => {
+  const faults: string[] = [];
+  page.on('pageerror', (e) => faults.push(e.message));
+  await alone(page);
+  await ready(page);
+  await page.locator('#start').click();
+  await pick(page, 'Dadar');
+  await expect(page.locator('#q')).toHaveAttribute('placeholder', /Dadar/);
+  await landed(page);
+  expect(faults).toEqual([]);
+});

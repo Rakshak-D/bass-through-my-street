@@ -1,5 +1,6 @@
 import { LngLat as Spot, type Map as StreetMap } from 'maplibre-gl';
 import type { CityLayer } from './city/layer';
+import { setClosest } from './map';
 
 export type Point = { x: number; y: number; z: number };
 const ease = (t: number) => (t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2);
@@ -43,10 +44,11 @@ export class Lookout {
     const { map } = this;
     this.back = null;
     this.city.relief = 0;
-    map.setCenterClampedToGround(true);
+    // Down to the ground first: tied to it while still in the air, the map has to work out the whole view again.
     map.jumpTo({ ...back, elevation: 0, roll: 0 });
+    map.setCenterClampedToGround(true);
     map.setMaxPitch(this.limits[1]);
-    map.setMaxZoom(this.limits[0]);
+    setClosest(map, this.limits[0]);
     this.hands(true);
   }
 
@@ -92,7 +94,7 @@ export class Lookout {
     map.stop();
     this.up = true;
     this.hands(false);
-    map.setMaxZoom(25);
+    setClosest(map, 25);
     map.setMaxPitch(100);
     map.setCenterClampedToGround(false);
     this.turn = { yaw: 0, tilt: 0 };
