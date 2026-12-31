@@ -151,12 +151,12 @@
   <h3>What leaves this device</h3>
   <p>Your song and the microphone never do. There is no account and I run no server that collects anything. To draw a street, these free services must be asked, and like any website they see your internet address:</p>
   <ul>
-    <li><strong>OpenFreeMap</strong> gets the map squares you look at, so it can tell the area, about 2 km wide.</li>
+    <li><strong>OpenFreeMap</strong> gets the numbers of the map squares around a street. Together they show where it is to about 1 km, sometimes closer. Squares also load while you drive, and while you rest on a search suggestion.</li>
     <li><strong><a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a></strong> gets the place to within about 11 km, for the clock and temperature.</li>
-    <li><strong>Photon</strong> gets street names you type if they are not in the 30,000 places built in, and the place to within about 11 km. For wedding halls near you it gets the place to within about 1 km.</li>
-    <li><strong>Nominatim</strong> (OpenStreetMap) gets the text only, and only if Photon cannot help.</li>
+    <li><strong>Photon</strong> gets what you type in the search box as soon as you pause after four letters or more, even if a built-in place already fits. The same goes for “Find one bedroom”. Shorter words are sent only if you press “Search every street”, or Enter when nothing fits. With the words goes the place on the map, to within about 11 km. “Wedding halls near here” sends only the place, to within about 1 km.</li>
+    <li><strong>Nominatim</strong> (OpenStreetMap) gets the words only. It is asked if you press “Search every street”, or Enter when nothing fits, and Photon finds nothing or does not answer.</li>
   </ul>
-  <p>The exact spot is kept in this page’s own link, so anyone you send the link to can see it.</p>
+  <p>The exact spot is kept in this page’s own link, so anyone you send the link to can see it. The last three places you picked in the search stay in this browser.</p>
   <p class="fine">Built-in place names from <a href="https://www.geonames.org" target="_blank" rel="noopener">GeoNames</a>, clock and weather from Open-Meteo (both CC BY 4.0).</p>
   <button type="button" id="story-too" class="big plain">Watch the story</button>
   <button type="button" id="truth-close" class="big">Back to the street</button>

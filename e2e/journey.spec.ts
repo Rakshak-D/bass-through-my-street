@@ -507,3 +507,30 @@ test('the clock gives the 10 pm rule on New Year’s Eve, and goes away while th
   late();
   await expect(clock).toHaveText('5:10 pm 6 h 50 min to the New Year');
 });
+
+test('the search services get what the help says they get', async ({ page }) => {
+  await alone(page);
+  const asked: string[] = [];
+  await page.route('https://photon.komoot.io/**', (r) => { const u = new URL(r.request().url()); asked.push(`photon ${u.searchParams.get('q') ?? 'halls'} ${u.searchParams.get('lat')},${u.searchParams.get('lon')}`); return r.fulfill({ json: { features: [] } }); });
+  await page.route('https://nominatim.openstreetmap.org/**', (r) => { const u = new URL(r.request().url()); asked.push(`nominatim ${[...u.searchParams.keys()].join()} ${u.searchParams.get('q')}`); return r.fulfill({ json: [] }); });
+  await ready(page);
+  const box = page.locator('#q'), list = page.locator('#results');
+  // A pause is enough, although the first suggestion is built in. Three letters are not.
+  await box.fill('Dad');
+  await expect(list.getByRole('option').first()).toBeVisible();
+  await page.waitForTimeout(600);
+  expect(asked).toEqual([]);
+  await box.fill('Dadar');
+  await expect.poll(() => asked).toEqual(['photon Dadar 13.0,77.6']);
+  // Photon has answered these words, so Enter asks only the other one, and it gets no place.
+  await box.fill('Xqzwv Road');
+  await expect.poll(() => asked.length).toBe(2);
+  await expect(list.getByRole('option')).toHaveCount(0);
+  await box.press('Enter');
+  await expect(list).toContainText('No street found');
+  expect(asked.slice(1)).toEqual(['photon Xqzwv Road 13.0,77.6', 'nominatim q,format,limit Xqzwv Road']);
+  await box.fill('');
+  await list.getByText('Wedding halls near here').click();
+  await expect(list).toContainText('No hall is mapped near here');
+  expect(asked.slice(3)).toEqual(['photon halls 12.97,77.64']);
+});

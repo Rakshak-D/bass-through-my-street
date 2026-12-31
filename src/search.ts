@@ -107,7 +107,7 @@ export class Search {
     const cached = this.asked.get(fold(text));
     this.show(cached ? merge(own, cached) : own, text);
     if (cached || text.length < 4 || performance.now() < this.troubled) return;
-    // Streets and landmarks come from Photon, a shared free service: asked late, seldom, and never twice for the same words.
+    // Streets and landmarks come from Photon, a shared free service: asked late, and not again for words it has just answered.
     this.timer = window.setTimeout(async () => {
       const job = (this.online = new AbortController());
       const late = setTimeout(() => job.abort('late'), 3500);
@@ -173,11 +173,16 @@ export class Search {
     const text = this.box.value.trim(), mine = ++this.turn;
     const known = this.asked.get(`all ${fold(text)}`);
     if (known) return known.length ? this.show(known, text, false) : this.note(NONE);
+    clearTimeout(this.timer);
     this.note('Looking…');
     const near = this.world.near();
-    let found: Found[] | null = null;
-    // Photon said it was in trouble a moment ago? Leave it alone and go straight to the other one.
-    if (performance.now() >= this.troubled) found = await askPhoton(text, near, AbortSignal.timeout(4000)).catch(() => { this.troubled = performance.now() + 45_000; return null; });
+    // Photon has often answered these words already, while they were being typed.
+    let found: Found[] | null = this.asked.get(fold(text)) ?? null;
+    // It said it was in trouble a moment ago? Leave it alone and go straight to the other one.
+    if (!found && performance.now() >= this.troubled) {
+      found = await askPhoton(text, near, AbortSignal.timeout(4000)).catch(() => { this.troubled = performance.now() + 45_000; return null; });
+      if (found) this.asked.set(fold(text), found);
+    }
     if (!found?.length) {
       // OpenStreetMap's own search asks for no more than one question a second.
       const wait = this.lastAsked + 1100 - performance.now();

@@ -86,8 +86,8 @@ More in [docs/judge-notes.md](docs/judge-notes.md): the physics in simple Englis
 
 - **Watch the story**: 45 seconds of New Year's Eve on a saved street, run live by the same engine.
 - Drive the speaker with the arrow keys or WASD, a thumb pad, or by dragging. New streets load as you go. Drag the dance floor too.
-- Play your own song. It never leaves your device. Or pick Baraat, Club or Garba.
-- Search as you type over 30,000 built-in places, wedding halls near you, or your location.
+- Play your own song, or pick Baraat, Club or Garba. Your song and the microphone never leave your device.
+- Search as you type over 30,000 built-in places, wedding halls near you, or your location. Streets and landmarks come from Photon. It gets what you type as soon as you pause after four letters or more, and the place on the map to within about 11 km. **?** in the app says what each service gets.
 - Dare a friend to wake fewer buildings with the same speakers.
 - The street's real clock and temperature. On Indian streets it also shows the 10 pm rule for outdoor speakers.
 - Four Indian streets are saved in the app, so it opens even when the map service is down.
