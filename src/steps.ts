@@ -26,7 +26,11 @@ export function steps(before: Setup, after: Setup, size: SpeakerSize): string[] 
     out.push(`Face both speakers ${compass(heading)}, one ${SPACING_M} m behind the other.`);
     out.push(`On the back one: flip the polarity (Ø button) and add ${(DELAY_S * 1000).toFixed(1)} ms of delay.`);
   }
-  const volume = after.bass + after.lift - before.bass - before.lift;
-  if (Math.abs(volume) >= 0.5) out.push(`Turn the volume ${volume < 0 ? 'down' : 'up'} ${decibels(Math.abs(volume))} dB.`);
+  // Always measured from full, never from the slider: whoever sets the sound up has not seen the slider.
+  const level = (s: Setup) => s.bass + s.lift, total = level(after);
+  if (total <= -0.5) out.push(`Set the bass ${decibels(-total)} dB below full volume.`);
+  // Not a louder party: the extra only makes up for what this setup loses on the way to the dancers.
+  else if (total >= 0.5) out.push(`Set the bass ${decibels(total)} dB above full volume: ${heading === null ? 'less reaches the dancers there' : 'the pair is weaker in front'}.`);
+  else if (Math.abs(level(before)) >= 0.5) out.push('Leave the bass at full volume.');
   return out;
 }

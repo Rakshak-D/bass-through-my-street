@@ -24,11 +24,23 @@ describe('links', () => {
 describe('the plan in words', () => {
   it('names every step for a pair', () => {
     const list = steps(setup(300, 300, null), setup(326, 300, 157.5, 1.4, 0, 300, 314), 'dj');
-    expect(list).toEqual(['Move the speakers 18 m east.', 'Face both speakers south, one 1.4 m behind the other.', 'On the back one: flip the polarity (Ø button) and add 4.1 ms of delay.', 'Turn the volume up 1.4 dB.']);
+    expect(list).toEqual(['Move the speakers 18 m east.', 'Face both speakers south, one 1.4 m behind the other.', 'On the back one: flip the polarity (Ø button) and add 4.1 ms of delay.', 'Set the bass 1.4 dB above full volume: the pair is weaker in front.']);
   });
   it('only moves and turns down a single speaker', () => {
     const list = steps(setup(300, 300, null), setup(300, 290, null, 0, -4, 300, 314), 'party');
-    expect(list).toEqual(['Move the speaker 7 m north.', 'Turn the volume down 4 dB.']);
+    expect(list).toEqual(['Move the speaker 7 m north.', 'Set the bass 4 dB below full volume.']);
+  });
+  it('gives the bass as a total from full, wherever the slider stood', () => {
+    const last = (before: Setup, after: Setup) => steps(before, after, 'dj').at(-1);
+    // Extra drive alone would read "up 0.6 dB" on a slider that is already 8 dB down.
+    expect(last(setup(300, 300, null, 0, -8), setup(300, 300, 90, 0.56, -8))).toBe('Set the bass 7.4 dB below full volume.');
+    // A small change still needs the total, or nobody would hear about the slider.
+    expect(last(setup(300, 300, null, 0, -8), setup(300, 300, 90, -0.46, -8))).toBe('Set the bass 8.5 dB below full volume.');
+    // A second plan starts from the extra drive of the first one.
+    expect(last(setup(300, 300, 90, 1.5, -3), setup(310, 300, 45, 2, -3))).toBe('Set the bass 1 dB below full volume.');
+    expect(last(setup(300, 300, null, 0, -2), setup(300, 300, 90, 1.8, -2))).toBe('Leave the bass at full volume.');
+    expect(steps(setup(300, 300, null), setup(300, 300, 90, 0.3), 'dj').join()).not.toMatch(/bass|volume/);
+    expect(last(setup(300, 300, null), setup(300, 317, null, 2.1))).toBe('Set the bass 2.1 dB above full volume: less reaches the dancers there.');
   });
   it('says honestly what the dance floor lost', () => {
     expect(floorSays(floorChange(setup(1, 1, null), setup(1, 1, 90, 2.2)))).toBe('Dance floor unchanged.');
