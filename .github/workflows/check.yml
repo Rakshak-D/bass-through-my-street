@@ -5,6 +5,10 @@ on:
   pull_request:
 permissions:
   contents: read
+# Only the newest version matters.
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -21,22 +25,29 @@ jobs:
   browser:
     name: Browser (${{ matrix.name }})
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
           - { part: waves, name: waves, share: 1/1 }
-          - { part: journey, name: journey-1, share: 1/10 }
-          - { part: journey, name: journey-2, share: 2/10 }
-          - { part: journey, name: journey-3, share: 3/10 }
-          - { part: journey, name: journey-4, share: 4/10 }
-          - { part: journey, name: journey-5, share: 5/10 }
-          - { part: journey, name: journey-6, share: 6/10 }
-          - { part: journey, name: journey-7, share: 7/10 }
-          - { part: journey, name: journey-8, share: 8/10 }
-          - { part: journey, name: journey-9, share: 9/10 }
-          - { part: journey, name: journey-10, share: 10/10 }
+          - { part: journey, name: journey-1, share: 1/17 }
+          - { part: journey, name: journey-2, share: 2/17 }
+          - { part: journey, name: journey-3, share: 3/17 }
+          - { part: journey, name: journey-4, share: 4/17 }
+          - { part: journey, name: journey-5, share: 5/17 }
+          - { part: journey, name: journey-6, share: 6/17 }
+          - { part: journey, name: journey-7, share: 7/17 }
+          - { part: journey, name: journey-8, share: 8/17 }
+          - { part: journey, name: journey-9, share: 9/17 }
+          - { part: journey, name: journey-10, share: 10/17 }
+          - { part: journey, name: journey-11, share: 11/17 }
+          - { part: journey, name: journey-12, share: 12/17 }
+          - { part: journey, name: journey-13, share: 13/17 }
+          - { part: journey, name: journey-14, share: 14/17 }
+          - { part: journey, name: journey-15, share: 15/17 }
+          - { part: journey, name: journey-16, share: 16/17 }
+          - { part: journey, name: journey-17, share: 17/17 }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

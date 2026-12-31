@@ -6,8 +6,9 @@ const site = process.env.SITE;
 const software = !!process.env.CI || !!process.env.SOFTWARE_GL;
 export default defineConfig({
   testDir: 'e2e',
-  timeout: software ? 240_000 : 60_000,
-  expect: { timeout: software ? 120_000 : 30_000 },
+  // Without a graphics card one plan can take minutes, so the same checks get more time there.
+  timeout: software ? 900_000 : 60_000,
+  expect: { timeout: software ? 400_000 : 30_000 },
   workers: 1,
   retries: 0,
   forbidOnly: !!process.env.CI,

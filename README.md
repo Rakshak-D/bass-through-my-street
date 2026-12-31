@@ -4,8 +4,6 @@
 
 **Try it: https://bass-through-my-street-mocha.vercel.app** (headphones on, no sign-in)
 
-Video: _not added yet_
-
 ![Two speakers turn, the bass field turns with them, and buildings behind go blue one by one. 64 awake becomes 28. The dance floor stays at 95.](docs/aim-the-bass.gif)
 
 Built for HACKMAS, 30 and 31 December 2026.
