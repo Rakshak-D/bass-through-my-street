@@ -289,6 +289,28 @@ test('the story can be skipped, and a broken link still opens a street', async (
   await expect.poll(() => count(page)).toBeGreaterThan(0);
 });
 
+test('a location that arrives during the story changes nothing, and says so afterwards', async ({ page }) => {
+  test.slow();
+  const faults: string[] = [];
+  page.on('pageerror', (e) => faults.push(e.message));
+  page.on('console', (m) => { if (m.text().startsWith('story:')) faults.push(m.text()); });
+  await alone(page);
+  // The answer comes when the test says so: Dadar.
+  await page.addInitScript(() => { navigator.geolocation.getCurrentPosition = (ok) => { Object.assign(window, { answer: () => ok({ coords: { latitude: 19.0225, longitude: 72.8405 } } as GeolocationPosition) }); }; });
+  await ready(page);
+  await page.locator('#locate').click();
+  await page.locator('#watch').click();
+  await expect(page.locator('.caption')).toContainText('buildings awake', { timeout: 40_000 });
+  await page.evaluate(() => (window as unknown as { answer(): void }).answer());
+  // Told to the end, about the same street.
+  await expect(page.locator('#story')).toBeHidden({ timeout: 80_000 });
+  await expect(page.locator('#result .big-line')).toContainText(/64\s*28/);
+  await expect.poll(() => count(page)).toBe(28);
+  await expect(page.locator('#toast')).toContainText('Try again in a moment');
+  expect(page.url()).toContain('at=12.9719');
+  expect(faults).toEqual([]);
+});
+
 /** Picks one of the streets saved in the app from the list under the search box. */
 const pick = async (page: Page, name: string) => { await page.locator('#q').click(); await page.locator('#results').getByRole('option', { name }).click(); };
 /** The plan search refuses to begin while the camera is still down on the road, so once it begins the camera has landed. */

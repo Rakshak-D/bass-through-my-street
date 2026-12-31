@@ -1420,7 +1420,7 @@ $('whose').addEventListener('click', () => { sheet(false); search.forHome(); });
 /** Puts you in the bed you asked about, or says honestly that it is too far to work out. */
 function sleeper(f: { title: string; at: LngLat }) {
   const s = state;
-  if (!s) return;
+  if (!s || inStory()) return;
   const c = toCell(s.street.frame, f.at), i = inside(c, 4) ? s.street.nearestBuilding(f.at, 90) : null;
   if (i !== null) {
     s.names.set(i, f.title);
@@ -1472,6 +1472,7 @@ const search = new Search($<HTMLFormElement>('search'), $<HTMLInputElement>('q')
   known: () => state?.data.known ?? [],
   sleeper,
   go: (f: Found) => void (async () => {
+    if (inStory()) return;
     const hall = f.kind === 'hall';
     // Nobody books a hall for a house party.
     const there = await open(f.at, [f.title, f.detail === 'On this map' ? '' : f.detail.split(', ')[0]].filter(Boolean).join(', '), hall ? { size: 'wedding' } : {});
@@ -1484,7 +1485,7 @@ $('locate').addEventListener('click', () => {
   say('Finding you…');
   const bed = search.wantsHome;
   navigator.geolocation.getCurrentPosition(
-    (p) => { $('toast').hidden = true; const here: LngLat = [p.coords.longitude, p.coords.latitude]; if (bed) { search.street(); sleeper({ title: 'Your place', at: here }); } else void open(here, 'My street'); },
+    (p) => { if (inStory()) return; $('toast').hidden = true; const here: LngLat = [p.coords.longitude, p.coords.latitude]; if (bed) { search.street(); sleeper({ title: 'Your place', at: here }); } else void open(here, 'My street'); },
     () => say('Your location is off. Search for your street instead.'),
     { timeout: 10_000, maximumAge: 60_000 },
   );
@@ -1569,6 +1570,9 @@ async function betterPlan() {
   await letThemSleep();
 }
 
+/** Somebody asked for another street and the answer came while the story was on. It is dropped, and they are told afterwards. */
+let tooLate = false;
+const inStory = () => document.body.classList.contains('story') && (tooLate = true);
 /** Where the story's party should stand: what "Save their sleep" answers on this street. The engine still works out every number. */
 const STORY = { speaker: [77.6412613, 12.9718778] as LngLat, heading: 200 };
 async function story() {
@@ -1577,6 +1581,8 @@ async function story() {
   sheet(false);
   forgetAnswer();
   const { tell } = await import('./story');
+  let stage: State | null = null;
+  tooLate = false;
   await tell({
     async set() {
       neighbour = false;
@@ -1584,10 +1590,11 @@ async function story() {
       if (on) await power(false);
       fader.set(0);
       cast.nudge = null;
-      const fresh = !started && !link && state?.place === DEMOS[0]!.name && state.home === null && !state.placed;
+      const fresh = !started && !link && !document.body.classList.contains('loading') && state?.place === DEMOS[0]!.name && state.home === null && !state.placed;
       if (!fresh && !(await open(DEMOS[0]!.center, DEMOS[0]!.name, { size: 'dj' }))) return false;
       // The full waves may still be running on a slow phone.
       for (let i = 0; i < 300 && !state?.reading; i++) await new Promise((r) => setTimeout(r, 100));
+      stage = state;
       return !!state?.reading;
     },
     tick: (last) => void sound.tick(last).catch(() => undefined),
@@ -1627,13 +1634,15 @@ async function story() {
       cast.ghost = null;
       auditioning = false;
       if (state?.home != null) leaveHome();
-      if (!started || !before || !after || !state) return forgetAnswer();
+      // The answer belongs to the street the story was told on, and to no other.
+      if (!started || !before || !after || !state || state !== stage) return forgetAnswer();
       keepAnswer(state, before, after);
       report(null);
       $('result').classList.add('ending');
       writeLink();
     },
   }, $('story'));
+  if (tooLate) say('That street would not open. Try again in a moment.', 7000);
 }
 $('watch').addEventListener('click', () => void story());
 $('story-too').addEventListener('click', () => void story());
