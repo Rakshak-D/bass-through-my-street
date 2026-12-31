@@ -6,7 +6,7 @@
 
 Video: _not added yet_
 
-![Two speakers turn, the bass field turns with them, and buildings behind go blue one by one. 64 awake becomes 30. The dance floor stays at 95.](docs/aim-the-bass.gif)
+![Two speakers turn, the bass field turns with them, and buildings behind go blue one by one. 64 awake becomes 28. The dance floor stays at 95.](docs/aim-the-bass.gif)
 
 Built for HACKMAS, 30 and 31 December 2026.
 
@@ -120,3 +120,5 @@ The idea was picked from reports written by several AI assistants. During the ev
 - Modak and Anek Latin typefaces by Ek Type (SIL Open Font License).
 
 Made by [Rakshak-D](https://github.com/Rakshak-D), solo. The code is under the [MIT licence](LICENSE).
+
+Licences of every package, font and map source in the build: [public/licences.txt](public/licences.txt).
