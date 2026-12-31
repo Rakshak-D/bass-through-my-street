@@ -6,7 +6,7 @@ import type { Scene } from '../sim/raster';
 import { WaveSolver } from '../sim/solver';
 import { GROUND_STRIDE, HOME_STRIDE, ZZZ_STRIDE, streetSigns, type Mesh } from './mesh';
 import * as S from './shaders';
-import { INSTANCE, KINDS, SOLID_STRIDE, solidMesh, type Kind } from './solids';
+import { Headstand, INSTANCE, KINDS, SOLID_STRIDE, headOver, solidMesh, type Kind } from './solids';
 import { Traffic } from './traffic';
 import { SPRITE_STRIDE, spriteMesh, spriteSheet, type Sprite } from './sprites';
 
@@ -25,7 +25,7 @@ function multiply(a: ArrayLike<number>, b: ArrayLike<number>): M4 {
 }
 
 /** Something solid to draw this frame. Its height is in screen pixels, or metres if that is bigger. */
-export interface Solid { kind: Kind; x: number; y: number; lift: number; tall: number; least: number; wide: number; high: number; yaw: number; roll: number; cone: number; alpha: number; /** Moved forward along the way it faces, in its own heights. */ shift?: number }
+export interface Solid { kind: Kind; x: number; y: number; lift: number; tall: number; least: number; wide: number; high: number; yaw: number; roll: number; cone: number; alpha: number; /** Moved forward along the way it faces, in its own heights. Backwards means it is the rear box of a pair. */ shift?: number }
 const MANY = 72;
 
 interface Part { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; count: number }
@@ -83,6 +83,8 @@ export class CityLayer implements CustomLayerInterface {
   private watching = false;
   private view32 = new Float32Array(16);
   private quick = 0;
+  /** The rear boxes: the one that plays, and the one that is only being tried. */
+  private rear = [new Headstand(), new Headstand()];
   /** Loudness and arrival for every home, then the same number of rows saying whose sleep was just saved. */
   private values = new Float32Array(MAX_HOMES * 8);
   private dirty = false;
@@ -465,13 +467,14 @@ export class CityLayer implements CustomLayerInterface {
     const { gl, fleet, view: v } = this;
     for (const row of fleet.kinds) row.now = 0;
     const pixel = Math.hypot(v[1]!, v[5]!, v[9]!) * this.screen[1] * 0.5;
-    const solids = this.solids();
+    const solids = this.solids(), behind = solids.filter((s) => (s.shift ?? 0) < 0), [real, tried] = [behind.find((s) => s.alpha === 1), behind.find((s) => s.alpha < 1)];
+    const turn = [real, tried].map((s, i) => this.rear[i]!.step(s ?? null, this.quick, this.still));
     for (const s of solids) {
       // Pixels to metres at the depth where it stands.
       const metre = Math.max(1, v[3]! * s.x + v[7]! * s.y + v[15]!) / pixel;
       const size = Math.max(s.least, s.tall * metre);
-      const ahead = (s.shift ?? 0) * size;
-      this.put(s.kind, s.x + Math.cos(s.yaw) * ahead, s.y + Math.sin(s.yaw) * ahead, s.lift * metre, s.yaw, size * s.wide, size * s.high, 0, s.roll, 0, s.cone, s.alpha, 0);
+      const ahead = (s.shift ?? 0) * size, over = headOver(s === real ? turn[0]! : s === tried ? turn[1]! : 0, size * s.high, s.yaw);
+      this.put(s.kind, s.x + Math.cos(s.yaw) * ahead + over.x, s.y + Math.sin(s.yaw) * ahead + over.y, s.lift * metre + over.z, s.yaw, size * s.wide, size * s.high, 0, s.roll + over.roll, 0, s.cone, s.alpha, 0);
     }
     // Seen from high up, traffic is drawn a little larger than life so it still reads as traffic.
     const centre = Math.max(1, v[15]!) / pixel, swell = Math.min(1.7, Math.max(1.05, centre * 2.3));

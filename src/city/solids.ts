@@ -37,8 +37,15 @@ const lamps = (x: number, back: number, y: number, z: number): Box[] => [-1, 1].
 
 /** One loudspeaker, `h` tall, standing at `y`, `z`. */
 function cabinet(out: number[], y: number, z: number, w: number, h: number) {
-  const d = w * 0.42;
-  box(out, [-d, d, y - w / 2, y + w / 2, z, z + h, P.wood]);
+  const d = w * 0.42, foot = z ? 0 : 0.08, slab = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, part: number) => {
+    box(out, [x0, x1, y0, y1, z0, z1, part]);
+    // An underside, which other boxes go without: a speaker that stands on its head shows it.
+    box(out, [x0, x1, y0, y1, z0, z0 + 0.004, part]);
+  };
+  // Four feet to stand on. In the air they are what tells from above that it is upside down.
+  if (foot) for (const a of [-1, 1]) for (const b of [-1, 1]) slab(a * d * 0.62 - 0.07, a * d * 0.62 + 0.07, y + b * w * 0.32 - 0.07, y + b * w * 0.32 + 0.07, z, z + foot, P.dark);
+  z += foot; h -= foot;
+  slab(-d, d, y - w / 2, y + w / 2, z, z + h, P.wood);
   for (const dir of [1, -1]) {
     const x = dir * d;
     box(out, [Math.min(x, x + dir * 0.012), Math.max(x, x + dir * 0.012), y - w * 0.44, y + w * 0.44, z + h * 0.04, z + h * 0.96, P.front]);
@@ -77,4 +84,28 @@ export function solidMesh() {
   const out: number[] = [];
   const parts = KINDS.map((k) => { const from = out.length / SOLID_STRIDE; BUILD[k](out); return { from, count: out.length / SOLID_STRIDE - from }; });
   return { vertices: new Float32Array(out), parts };
+}
+
+/** How long the rear box takes to turn over, and how long it stands still first, in seconds. */
+const TURN_S = 0.55, REST_S = 0.2;
+/** The rear box of a pair plays upside down, so it stands on its head. It turns over once, as soon as it has landed. */
+export class Headstand {
+  private turn = 0;
+  private rest = 0;
+  private x = NaN;
+  private y = NaN;
+  /** How far it has turned, 0 to 1. Without a box it is back on its feet for the next pair. */
+  step(box: { x: number; y: number; lift: number } | null, dt: number, still: boolean): number {
+    if (!box) { this.x = NaN; return (this.turn = this.rest = 0); }
+    this.rest = box.lift < 1 && Math.hypot(box.x - this.x, box.y - this.y) < 0.05 ? this.rest + dt : 0;
+    [this.x, this.y] = [box.x, box.y];
+    if (still) this.turn = 1;
+    else if (this.turn || this.rest > REST_S) this.turn = Math.min(1, this.turn + dt / TURN_S);
+    return this.turn * this.turn * (3 - 2 * this.turn);
+  }
+}
+/** Rolls a box this tall about its own middle and not about its foot. Halfway over it is up in the air, so no corner goes through the road. */
+export function headOver(turn: number, high: number, yaw: number) {
+  const roll = turn * Math.PI, side = (Math.sin(roll) * high) / 2;
+  return { roll, x: -Math.sin(yaw) * side, y: Math.cos(yaw) * side, z: ((1 - Math.cos(roll)) * high) / 2 + side * 0.5 };
 }
