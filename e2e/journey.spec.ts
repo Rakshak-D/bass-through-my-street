@@ -429,3 +429,35 @@ test('a street that takes longer than the camera still opens', async ({ page }) 
   await expect(page.locator('body')).not.toHaveClass(/opening/);
   expect(faults).toEqual([]);
 });
+
+test('the dancers never stand on the speaker, in a narrow lane, from a link or after a drag', async ({ page }) => {
+  test.slow();
+  await alone(page);
+  const loud = async () => Number(await page.locator('#party-db').textContent());
+  // About 95 dB ten metres away. On top of the speaker it was 105 to 109.
+  for (const link of ['at=28.6514,77.1907&place=Karol+Bagh', 'at=12.9719,77.6412&place=Indiranagar&speaker=12.9718968,77.6412484&floor=12.9718968,77.6412484']) {
+    await page.goto('about:blank');
+    await ready(page, `/#${link}&size=dj`);
+    await page.locator('#start').click();
+    await expect(page.locator('#spoken')).toContainText('buildings awake');
+    expect(await loud()).toBeGreaterThan(85);
+    expect(await loud()).toBeLessThan(100);
+  }
+  await expect(page.locator('body')).not.toHaveClass(/opening/);
+  // The floor is put somewhere by hand, then the speaker is dragged onto it.
+  await page.locator('button.floor').press('ArrowDown');
+  await expect.poll(() => page.url()).toContain('floor=');
+  /** Where the speaker touches the ground, and the middle of the dance floor. */
+  const places = async () => { const s = (await page.locator('.speaker').boundingBox())!, f = (await page.locator('button.floor').boundingBox())!; return [s.x + s.width / 2, s.y + s.height - 6, f.x + f.width / 2, f.y + f.height / 2]; };
+  // Not while the camera is still on its way.
+  let now = '';
+  await expect.poll(async () => { const was = now; now = `${await places()}`; await page.waitForTimeout(300); return was === now; }).toBe(true);
+  const [x, y, toX, toY] = await places();
+  await page.mouse.move(x!, y! - 20);
+  await page.mouse.down();
+  await page.mouse.move(toX!, toY! - 20, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(() => page.url()).not.toContain('floor=');
+  await expect(page.locator('#count')).not.toHaveClass(/rough/);
+  expect(await loud()).toBeLessThan(100);
+});

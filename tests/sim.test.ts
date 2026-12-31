@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { readShared, writeShared } from '../src/link';
-import { CELL, N, linkable, makeFrame, metres, toCell, toLngLat, type LngLat } from '../src/sim/geo';
+import { CELL, N, inside, linkable, makeFrame, metres, toCell, toLngLat, type LngLat } from '../src/sim/geo';
 import { facades, nearestOpen, rasterise, shapes } from '../src/sim/raster';
 import { bothRoutes, relativeLevel, rooftopLoss, streetLoss } from '../src/sim/level';
 import { CITY_M, assemble, tilesAround } from '../src/data/tiles';
@@ -11,7 +11,8 @@ import { DELAY_S, SPACING_M, directivity, directivityDb, pushes, towards, turned
 import { buildCity } from '../src/city/mesh';
 import { parseCoordinates } from '../src/data/places';
 import { hearing } from '../src/sim/hearing';
-import { Street, judge, price, turnDown, type Reading } from '../src/sim/street';
+import { onRoad } from '../src/sim/road';
+import { FLOOR_LEAST, Street, judge, price, turnDown, type Reading } from '../src/sim/street';
 import { Way } from '../src/sim/way';
 import { SLEEP_LIMIT, bandOf, inRoom } from '../src/sim/loudness';
 
@@ -197,6 +198,42 @@ describe('a place in a link', () => {
     }
     expect(cells).toBeGreaterThan(1000);
     sender.centres.forEach((home, i) => expect(sender.linkedHome(readShared(writeShared({ center: c, place: 'x', home, bass: 0, heading: null, lift: 0, neighbour: true, dare: null }))!.home!)).toBe(i));
+  });
+});
+
+describe('room to dance', () => {
+  const load = (c: LngLat) => assemble(c, tilesAround(c, CITY_M).map(({ x, y }) => ({ x, y, bytes: new Uint8Array(readFileSync(`public/tiles/${x}-${y}.bin`)) })));
+  const open = (s: Street, f: { x: number; y: number }) => s.scene.ids[at(Math.floor(f.x), Math.floor(f.y))] === 0;
+  it('stays where it was on the four saved streets', () => {
+    const starts = [[391, 384, 393.481, 398.069], [389, 388, 403.286, 388], [384, 386, 398.286, 386], [384, 383, 398.286, 383]];
+    DEMOS.forEach((d, i) => {
+      const data = load(d.center), street = new Street(d.center, data.buildings), cell = street.stand(onRoad(data, d.center)!)!, floor = street.floorFor(cell);
+      [cell.x, cell.y, floor.x, floor.y].forEach((v, k) => expect(v).toBeCloseTo(starts[i]![k]!, 2));
+    });
+  });
+  it('is never on top of the speaker or inside a building, however narrow the lane', () => {
+    // Typed "Karol Bagh": lanes of three to five metres, where the dancers used to stand on the box.
+    const lanes: LngLat = [77.1907, 28.6514], data = load(lanes), street = new Street(lanes, data.buildings), start = street.stand(onRoad(data, lanes) ?? lanes)!;
+    expect(street.view(start).far).toBe(0);
+    expect(metres(start, street.floorFor(start))).toBeCloseTo(10, 5);
+    let spots = 0;
+    for (const { kind, line } of data.roads) for (const p of kind === 'rail' ? [] : line) {
+      const cell = inside(toCell(street.frame, p), 45) ? street.stand(p) : null;
+      if (!cell) continue;
+      const floor = street.floorFor(cell);
+      spots++;
+      expect(metres(cell, floor)).toBeGreaterThanOrEqual(FLOOR_LEAST - 1e-6);
+      expect(open(street, floor)).toBe(true);
+    }
+    expect(spots).toBeGreaterThan(300);
+  });
+  it('is at the far end of a short yard, and outside a tiny one', () => {
+    const yard = (half: number) => { const street = new Street(frame.center, [{ rings: [box(340, 340, 430, 430), box(385 - half, 385 - half, 385 + half, 385 + half)], height: 6 }]), speaker = { x: 384, y: 384 }, floor = street.floorFor(speaker); return { far: metres(speaker, floor), open: open(street, floor), inYard: Math.abs(floor.x - 385) < half && Math.abs(floor.y - 385) < half }; };
+    const short = yard(9), tiny = yard(3);
+    expect(short).toMatchObject({ open: true, inYard: true });
+    expect(short.far).toBeGreaterThanOrEqual(FLOOR_LEAST);
+    expect(short.far).toBeLessThan(10);
+    expect(tiny).toMatchObject({ open: true, inYard: false });
   });
 });
 

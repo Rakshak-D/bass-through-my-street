@@ -26,7 +26,7 @@ import type { Laid } from './sim/engine';
 import { onRoad, roadName } from './sim/road';
 import { turned as around, type Heading } from './sim/rig';
 import { DT, Stopped, Unsupported } from './sim/solver';
-import { Street, judge, turnDown, type Floor, type Reading, FLOOR_R } from './sim/street';
+import { Street, judge, turnDown, type Floor, type Reading, FLOOR_LEAST, FLOOR_R } from './sim/street';
 import { Way } from './sim/way';
 import { floorChange, floorSays, steps, type Setup } from './steps';
 import { FEW, TALLY, UNMAPPED, allClear, knowledge, type Basis } from './tally';
@@ -234,7 +234,7 @@ async function visitStreet(center: LngLat, place: string, wish: Wish): Promise<b
   else if (data.missing) say(`Part of this street is missing: ${data.missing} of the map pieces did not load. Search it again in a moment.`, 9000);
   const s = state!, cell = (linked ? s.street.linked(linked) : s.street.stand(to)) ?? { x: N / 2, y: N / 2 }, was = linked && wish.was ? stoodBefore(s, cell, wish.was) : null;
   Object.assign(s, { floor: was?.floor ?? s.street.floorFor(cell), placed: !!was && !!wish.was!.floor });
-  if (wish.floor) { const f = toCell(s.street.frame, wish.floor); if (inside(f, 45) && metres(f, cell) < FLOOR_MOST + 2) Object.assign(s, { floor: { ...f, r: s.floor.r }, placed: true }); }
+  if (wish.floor) { const f = toCell(s.street.frame, wish.floor); if (inside(f, 45) && danceable(f, cell)) Object.assign(s, { floor: { ...f, r: s.floor.r }, placed: true }); }
   if (wish.heading !== undefined && s.size !== 'party') s.heading = wish.heading;
   s.lift = wish.lift ?? 0;
   if (was && wish.shut) s.open = false;
@@ -265,7 +265,7 @@ function stoodBefore(s: State, now: Cell, was: Was): { cell: Cell; floor: Floor 
   const cell = { x: now.x + was.by.x, y: now.y + was.by.y };
   if (!inside(cell, 45) || !s.street.clear(cell.x, cell.y)) return null;
   const floor = was.floor ? { x: cell.x + was.floor.x, y: cell.y + was.floor.y, r: FLOOR_R } : s.street.floorFor(cell);
-  return inside(floor, 45) && [cell, now].every((c) => metres(floor, c) < FLOOR_MOST + 2) ? { cell, floor } : null;
+  return inside(floor, 45) && [cell, now].every((c) => danceable(floor, c)) ? { cell, floor } : null;
 }
 /** The party in the link is on the street. Works out the one before it as well, and then the plan is whole again. */
 async function recall(s: State, { cell, floor }: { cell: Cell; floor: Floor }, wish: Wish) {
@@ -366,13 +366,15 @@ function crowd() {
 
 /** How far from the speaker people still dance, in metres. A link rounds its places, so reading one allows 2 m more. */
 const FLOOR_MOST = 45;
+/** May a dance floor that was put here by hand, or by a link, stay for a speaker that stands there? Not on top of it, and not out of earshot. */
+const danceable = (floor: Cell, speaker: Cell) => { const d = metres(floor, speaker); return d >= FLOOR_LEAST && d < FLOOR_MOST + 2; };
 
 /** Stops the speaker here and runs the full waves. */
 async function settle(cell: Cell, known: Reading | null, { drop = false, keep = false, dusk = false } = {}) {
   const s = state!;
   // Moved by hand, the boxes stand together again and play in every direction.
   if (!known && !keep) { s.heading = null; s.lift = 0; }
-  if (!known && !keep && !(s.placed && metres(cell, s.floor) < FLOOR_MOST + 2)) Object.assign(s, { floor: s.street.floorFor(cell), placed: false });
+  if (!known && !keep && !(s.placed && danceable(s.floor, cell))) Object.assign(s, { floor: s.street.floorFor(cell), placed: false });
   layFloor();
   const { heading } = s;
   const mine = ++turn;
@@ -1789,7 +1791,7 @@ function moveFloor(p: LngLat, done: boolean) {
   if (!s) return;
   const c = toCell(s.street.frame, p), room = metres(c, at);
   // Nobody dances inside a wall, on top of the speaker or out of earshot.
-  if (done) { const open = s.street.stand(p); if (open && metres(open, at) > 4 && metres(open, at) < FLOOR_MOST) Object.assign(s, { floor: { ...open, r: s.floor.r }, placed: true }); else if (room >= FLOOR_MOST) say(`Keep the dance floor within ${FLOOR_MOST} m of the speaker.`); layFloor(); writeLink(); refresh(); }
+  if (done) { const open = s.street.stand(p); if (open && metres(open, at) >= FLOOR_LEAST && metres(open, at) < FLOOR_MOST) Object.assign(s, { floor: { ...open, r: s.floor.r }, placed: true }); else if (room >= FLOOR_MOST) say(`Keep the dance floor within ${FLOOR_MOST} m of the speaker.`); layFloor(); writeLink(); refresh(); }
   else { Object.assign(city.floor, city.place(p)); }
   map.triggerRepaint();
 }

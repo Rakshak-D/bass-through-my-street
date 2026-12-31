@@ -14,7 +14,10 @@ const BY_THE_WALL = 1.82;
 /** Where people dance: a circle, in cells. */
 export interface Floor { x: number; y: number; r: number }
 /** Ten metres in front of the speaker, five metres each way: room for about fifty people. */
-export const FLOOR_AHEAD = 10 / CELL, FLOOR_R = 5 / CELL;
+const AHEAD_M = 10;
+export const FLOOR_R = 5 / CELL;
+/** Nobody dances closer to the speaker than this, in metres. */
+export const FLOOR_LEAST = 4;
 /** The ground is remembered in squares this many cells wide. */
 const COARSE = 4, WIDE = N / COARSE;
 
@@ -247,10 +250,20 @@ export class Street {
     return n ? 10 * Math.log10(Math.max(sum / n, 1e-12)) : -120;
   }
 
-  /** Where people would dance in front of a speaker that stands here: down the longest open stretch of road. */
+  /**
+   * Where people would dance in front of a speaker that stands here: down the longest open stretch of road.
+   * A narrow lane has no wide stretch, so there a narrower one will do. In a yard with less than ten metres
+   * they dance at its far end, and if even that is on top of the speaker, on the nearest open ground outside.
+   */
   floorFor(speaker: Cell): Floor {
-    const v = this.view(speaker), d = Math.hypot(v.x - speaker.x, v.y - speaker.y) || 1;
-    return { x: speaker.x + ((v.x - speaker.x) / d) * FLOOR_AHEAD, y: speaker.y + ((v.y - speaker.y) / d) * FLOOR_AHEAD, r: FLOOR_R };
+    let v = this.view(speaker);
+    for (const room of [2, 1]) if (v.far < AHEAD_M) { const slim = this.view(speaker, 78, room); if (slim.far > v.far) v = slim; }
+    const d = Math.hypot(v.x - speaker.x, v.y - speaker.y) || 1, ahead = Math.min(AHEAD_M, v.far) / CELL;
+    if (v.far < FLOOR_LEAST) for (let m = FLOOR_LEAST + 1; m < 40; m++) for (let a = 0; a < 72; a++) {
+      const c = { x: speaker.x + (Math.cos((a / 36) * Math.PI) * m) / CELL, y: speaker.y + (Math.sin((a / 36) * Math.PI) * m) / CELL };
+      if (inside(c, 45) && this.clear(c.x, c.y)) return { ...c, r: FLOOR_R };
+    }
+    return { x: speaker.x + ((v.x - speaker.x) / d) * ahead, y: speaker.y + ((v.y - speaker.y) / d) * ahead, r: FLOOR_R };
   }
 
   /** A fast guess for slow phones while the speaker is moving, fitted to 12 full wave runs. */
@@ -278,13 +291,13 @@ export class Street {
     return true;
   }
 
-  /** The longest open view of the speaker, in metres: how far you can back away down the road. */
-  view(from: Cell, most = 78): { x: number; y: number; far: number } {
+  /** The longest open view of the speaker, in metres: how far you can back away down the road. `room` is how many cells stay free on each side. */
+  view(from: Cell, most = 78, room = 3): { x: number; y: number; far: number } {
     let best = { x: from.x, y: from.y, far: 0 };
     for (let a = 0; a < 72; a++) {
       const dx = Math.cos((a / 36) * Math.PI), dy = Math.sin((a / 36) * Math.PI);
       let far = 0;
-      while (far < most && this.clear(from.x + (dx * (far + 2)) / CELL, from.y + (dy * (far + 2)) / CELL, 3)) far += 2;
+      while (far < most && this.clear(from.x + (dx * (far + 2)) / CELL, from.y + (dy * (far + 2)) / CELL, room)) far += 2;
       if (far > best.far) best = { x: from.x + (dx * far) / CELL, y: from.y + (dy * far) / CELL, far };
     }
     return best;
