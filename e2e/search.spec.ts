@@ -86,3 +86,24 @@ test('two Hindi names that differ only in their vowel signs are two searches', a
   await expect(list.getByRole('option', { name: 'Banda' })).toBeVisible();
   expect(asked).toEqual(['बूंदी', 'बांदा']);
 });
+
+test('a place list that does not come holds nothing up, and joins in when it lands', async ({ page, context }) => {
+  await alone(page);
+  await photon(page, { 'church street': [suburb('Church Street', 77.605, 12.975)] });
+  let land = () => {};
+  const landed = new Promise<void>((ok) => { land = ok; });
+  // Asked for by a worker, so the page itself does not see it.
+  await context.route('**/places.txt', async (r) => { await landed; await r.continue(); });
+  await ready(page);
+  const box = page.locator('#q'), rows = page.locator('#results').getByRole('option');
+  await box.fill('church street');
+  await expect(rows.filter({ hasText: 'Church Street' })).toBeVisible({ timeout: 6000 });
+  // The roads on the map need nobody, and nobody waits a second time.
+  await box.fill('100 feet');
+  await expect(rows.first()).toContainText('100 Feet', { timeout: 1200, ignoreCase: true });
+  await box.fill('koramangala');
+  await expect(page.locator('#results')).toContainText('Search every street');
+  await expect(rows).toHaveCount(0);
+  land();
+  await expect(rows.first()).toContainText('Koramangala');
+});

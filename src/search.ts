@@ -1,4 +1,4 @@
-import { findPlaces, fold, warmPlaces, ways } from './data/gazetteer';
+import { findPlaces, fold, warmPlaces, ways, type Place } from './data/gazetteer';
 import { DEMOS, askHalls, askNominatim, askPhoton, parseCoordinates, type Found } from './data/places';
 import { Recent } from './sim/engine';
 import type { LngLat } from './sim/geo';
@@ -34,6 +34,8 @@ export class Search {
   private troubled = 0;
   private lastAsked = -1e9;
   private turn = 0;
+  /** How long suggestions wait for the built-in list, in ms. Once it proves slow nobody waits for it again until it is there. */
+  private patience = 1500;
   /** Looking for somebody's bed instead of a street to visit. */
   private bed = false;
   private title = 'Find your street';
@@ -116,11 +118,15 @@ export class Search {
     const typed = parseCoordinates(text);
     if (typed) return this.show([{ title: 'This exact spot', detail: `${typed[1]}, ${typed[0]}`, at: typed, kind: 'area' }]);
     const near = this.world.near();
-    const places = await findPlaces(text, near);
-    if (mine !== this.turn) return;
-    const own = merge(this.roads(text), places);
     const cached = this.asked.get(fold(text));
-    this.show(rank(text, near, own, cached), text);
+    let places: Place[] | null = null, online = cached;
+    const show = () => { if (mine === this.turn) this.show(rank(text, near, merge(this.roads(text), places ?? []), online), text); };
+    const list = findPlaces(text, near).then((found) => { places = found; this.patience = 1500; });
+    await Promise.race([list, new Promise((r) => setTimeout(r, this.patience))]);
+    if (mine !== this.turn) return;
+    // The list is a megabyte. On a slow line the roads here and Photon go first, and it joins them when it lands.
+    if (!places) { this.patience = 0; void list.then(show); }
+    show();
     if (cached || text.length < 4 || performance.now() < this.troubled) return;
     // Streets and landmarks come from Photon, a shared free service: asked late, and not again for words it has just answered.
     let asking: Promise<void> | null = null;
@@ -128,9 +134,8 @@ export class Search {
       const job = (this.online = new AbortController());
       const late = setTimeout(() => job.abort('late'), 3500);
       try {
-        const found = await askPhoton(text, near, job.signal);
-        this.asked.set(fold(text), found);
-        if (mine === this.turn) this.show(rank(text, near, own, found), text);
+        this.asked.set(fold(text), (online = await askPhoton(text, near, job.signal)));
+        show();
       } catch {
         // Slow or down: leave it alone for a while. The built-in list still works.
         if (!job.signal.aborted || job.signal.reason === 'late') this.troubled = performance.now() + 45_000;
