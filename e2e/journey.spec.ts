@@ -482,3 +482,28 @@ test('a plan says so when somebody who stays awake gets louder, on the card, in 
   await expect(theirs.locator('#result')).toContainText(words!);
   await theirs.context().close();
 });
+
+test('the clock gives the 10 pm rule on New Year’s Eve, and goes away while the street changes', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.clock.setFixedTime(new Date('2026-12-31T22:40:00+05:30'));
+  await alone(page);
+  // The second street is given another country's time, and a slow answer.
+  let late = () => {};
+  const waiting = new Promise<void>((ok) => { late = ok; });
+  await page.route('https://api.open-meteo.com/**', async (r) => {
+    const second = r.request().url().includes('latitude=19.0');
+    if (second) await waiting;
+    await r.fulfill({ json: second ? { utc_offset_seconds: 0, timezone: 'Europe/London' } : { utc_offset_seconds: 19_800, timezone: 'Asia/Kolkata', current: { temperature_2m: 21.4 } } });
+  });
+  await ready(page);
+  await page.locator('#start').click();
+  const clock = page.locator('#clock');
+  await expect(clock).toContainText('10:40 pm, 21° outdoor speakers off unless the state allows tonight');
+  // A phone has no room for both, and the rule is the one that stays.
+  await expect(clock.locator('i')).toBeHidden();
+  await pick(page, 'Dadar');
+  await expect(page.locator('#q')).toHaveAttribute('placeholder', /Dadar/);
+  await expect(clock).toBeHidden();
+  late();
+  await expect(clock).toHaveText('5:10 pm 6 h 50 min to the New Year');
+});

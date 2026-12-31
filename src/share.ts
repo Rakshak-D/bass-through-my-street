@@ -5,15 +5,17 @@ import { facing } from './sim/rig';
 import type { Street } from './sim/street';
 import { floorChange, floorSays, louderSays, steps, type Setup } from './steps';
 
-interface Picture { street: Street; before: Setup; after: Setup | null; home: number | null; size: SpeakerSize; place: string; india: boolean }
+interface Picture { street: Street; before: Setup; after: Setup | null; home: number | null; size: SpeakerSize; place: string; /** Known to be in India. If nobody knows, the picture says nothing about the law. */ india: boolean }
 
 const W = 1200, INK = '#1b1140', PARTY = '#ffb31f', SLEEP = '#8fdcef';
 const say = '"Anek Latin Variable"';
+/** For whoever runs the sound, so it has to be right without the rest of the app: rule 5 of the Noise Pollution Rules, 2000. */
+const LAW = ['In India, loudspeakers need written permission. Outdoors they must be off from 10 pm to 6 am.', 'Only the state can allow a festive night, and then only until midnight.'];
 
 /** The plan, as a picture to send to whoever is setting up the sound. */
 export async function poster(p: Picture): Promise<Blob> {
   await Promise.all(['44px Modak', `800 110px ${say}`, `600 34px ${say}`].map((f) => document.fonts.load(f, 'Ag0')));
-  const after = p.after, list = after ? steps(p.before, after, p.size) : [], louder = after ? louderSays(p.before, after, p.size) : '', more = louder ? 42 : 0, H = after ? 1010 + more + list.length * 58 : 1480;
+  const after = p.after, list = after ? steps(p.before, after, p.size) : [], louder = after ? louderSays(p.before, after, p.size) : '', more = louder ? 42 : 0, law = after && p.india ? 36 : 0, H = after ? 1010 + more + law + list.length * 58 : 1480;
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
@@ -46,7 +48,7 @@ export async function poster(p: Picture): Promise<Blob> {
       g.fillStyle = PARTY; g.textAlign = 'center'; write(`${i + 1}`, 70, y, `800 28px ${say}`);
       g.fillStyle = INK; g.textAlign = 'left'; g.font = `650 34px ${say}`; g.fillText(fit(g, text, W - 170), 108, y);
     });
-    if (p.india) write('In India, outdoor speakers stop at 10 pm unless the state allows a festive night.', 48, H - 92, `650 27px ${say}`);
+    if (law) LAW.forEach((text, i) => write(text, 48, H - 92 - law * (1 - i), `650 26px ${say}`));
   }
   write('An estimate for comparing spots, not a decibel reading. Map © OpenStreetMap contributors.', 48, H - 28, `500 24px ${say}`);
   g.textAlign = 'right';

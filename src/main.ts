@@ -1301,14 +1301,12 @@ async function share() {
   const url = address({ dare: s.after && !dare ? null : { beat: awake, size: s.size, bass: best.bass } });
   const text = s.after ? `Same party, ${s.street.awake(s.after.reading, s.size, s.after.bass + s.after.lift)} buildings awake instead of ${s.street.awake(s.before!.reading, s.size, s.before!.bass + s.before!.lift)}${s.place ? ` in ${s.place}` : ''}. The plan:` : `My speaker keeps ${awake} buildings awake${s.place ? ` in ${s.place}` : ''}. Can you do better?`;
   try {
-    const blob = await poster({ street: s.street, before: s.before ?? now, after: s.after, home: s.after && s.asked === null ? null : s.home, size: s.size, place: s.place, india: clock?.india ?? inIndia(s.data.center) });
+    const blob = await poster({ street: s.street, before: s.before ?? now, after: s.after, home: s.after && s.asked === null ? null : s.home, size: s.size, place: s.place, india: !!clock?.india });
     await send({ file: new File([blob], s.after ? 'party-plan.png' : 'bass-through-my-street.png', { type: 'image/png' }), text, url, done: s.after ? 'Party plan saved and link copied.' : 'Picture saved and link copied.' });
   } catch (e) {
     if ((e as Error).name !== 'AbortError') { console.warn(e); say('The picture could not be made. Try again.'); }
   }
 }
-/** Rough box around India, only for the 10 pm reminder when the clock service is down. */
-const inIndia = ([lng, lat]: LngLat) => lng > 68 && lng < 97.5 && lat > 6.5 && lat < 35.5;
 const address = (more: { dare?: Dare | null; neighbour?: boolean } = {}) => `${location.origin}${location.pathname}#${linkTo(more)}`;
 
 /** The phone's own share sheet where there is one, otherwise a download and the clipboard. */
@@ -1367,6 +1365,9 @@ let clock: Tonight | null = null;
 let timed = 0;
 async function tellTime(at: LngLat) {
   const mine = ++timed;
+  // The old street's clock is wrong here, and so is its rule.
+  clock = null;
+  tick();
   const t = await tonight(at);
   if (mine !== timed) return;
   clock = t;
@@ -1376,11 +1377,12 @@ function tick() {
   const box = $('clock');
   box.hidden = !clock;
   if (!clock) return;
-  const { time, note, late } = clockLine(clock);
+  const { time, rule, party, late } = clockLine(clock);
   box.classList.toggle('late', late);
-  box.innerHTML = '<b></b> <span></span>';
+  box.innerHTML = '<b></b> <span></span><i></i>';
   box.querySelector('b')!.textContent = clock.warm === null ? time : `${time}, ${Math.round(clock.warm)}°`;
-  box.querySelector('span')!.textContent = note;
+  box.querySelector('span')!.textContent = rule;
+  box.querySelector('i')!.textContent = party;
 }
 setInterval(tick, 20_000);
 

@@ -89,7 +89,7 @@ More in [docs/judge-notes.md](docs/judge-notes.md): the physics in simple Englis
 - Play your own song. It never leaves your device. Or pick Baraat, Club or Garba.
 - Search as you type over 30,000 built-in places, wedding halls near you, or your location.
 - Dare a friend to wake fewer buildings with the same speakers.
-- The street's real clock and temperature, and a reminder of India's 10 pm rule.
+- The street's real clock and temperature. On Indian streets it also shows the 10 pm rule for outdoor speakers.
 - Four Indian streets are saved in the app, so it opens even when the map service is down.
 
 | Key | Does |
