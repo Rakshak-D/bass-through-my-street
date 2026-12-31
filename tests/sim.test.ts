@@ -259,7 +259,8 @@ describe('how loud it is where people dance', () => {
       expect(wrong, `spot ${k} on street ${i}`).toBeLessThan(0.35);
     }
     expect(off / spots).toBeLessThan(0.1);
-  });
+    // Seven seconds of adding up on a busy computer. The time is not what is being checked.
+  }, 30_000);
   it('leaves the walls out, and knows a circle with no open ground from silence', () => {
     const street = new Street(frame.center, [{ rings: [box(300, 300, 340, 340)], height: 6 }]), speaker = { x: 320, y: 280 }, ground = new Float32Array((N / COARSE) ** 2).fill(0.01), reading = { speaker, heading: null, ground } as Reading;
     // Half of this circle is wall. The half that is open is as loud as everywhere else.

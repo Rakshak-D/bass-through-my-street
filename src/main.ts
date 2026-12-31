@@ -29,7 +29,7 @@ import { DT, Stopped, Unsupported } from './sim/solver';
 import { Street, judge, turnDown, type Floor, type Reading, FLOOR_LEAST, FLOOR_R } from './sim/street';
 import { Way } from './sim/way';
 import { floorChange, floorSays, louderSays, steps, tradeSays, type Setup } from './steps';
-import { FEW, TALLY, UNMAPPED, allClear, knowledge, roomSays, type Basis } from './tally';
+import { FEW, TALLY, UNMAPPED, allClear, knowledge, roomSays, underSays, type Basis } from './tally';
 import { Thinker } from './thinker';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -1558,7 +1558,7 @@ async function betterPlan() {
   if (!s || s.home === null || !on || seeking || s.before) return;
   // The waves may still be on their way on a slow phone. Say nothing about this bedroom until they are in.
   if (!exact(s)) { if (!s.failed) nextDoor = window.setTimeout(() => void betterPlan(), 1000); return; }
-  if (heard(s.home) < SLEEP_LIMIT) return say('Your bedroom is under the 60 dB line. They planned it well.', 7000);
+  if (heard(s.home) < SLEEP_LIMIT) return say(underSays(heard(s.home)), 7000);
   say('That is their party in your bedroom. Finding them a better plan…', 5000);
   await letThemSleep();
 }

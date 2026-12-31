@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BANDS, bandOf } from '../src/sim/loudness';
-import { FEW, TALLY, UNMAPPED, allClear, knowledge, roomSays } from '../src/tally';
+import { FEW, TALLY, UNMAPPED, allClear, knowledge, roomSays, underSays } from '../src/tally';
 
 describe('what the page may say about sleep', () => {
   it('knows nothing about a street without buildings, music on or off', () => {
@@ -41,6 +41,10 @@ describe('the verdict on one bedroom', () => {
     }
     expect(roomSays(59.9, false, true)).toBe('Below the line with the window shut.');
     expect(BANDS.map((b) => b.from)).toEqual([75, 60, 48, -Infinity]);
+  });
+  it('praises the party only where the bass is barely there', () => {
+    for (let db = 20; db < 60; db += 0.5) expect(/planned it well/.test(underSays(db))).toBe(bandOf(db).label === 'Barely there');
+    expect(underSays(52)).toMatch(/dull thump still comes in/);
   });
   it('says so when there is nothing to hear', () => expect(roomSays(20, true, false)).toBe('The music is off.'));
 });

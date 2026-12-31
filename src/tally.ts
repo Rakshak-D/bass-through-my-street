@@ -39,3 +39,8 @@ export function roomSays(db: number, open: boolean, on: boolean): string {
   const how = { calm: 'They should sleep', thump: 'Below the line', awake: 'Too loud', shake: 'Too loud' }[bandOf(db).key];
   return `${how} with the window ${open ? 'open' : 'shut'}.`;
 }
+
+/** What a neighbour is told about a party that keeps their bedroom under the line. Under it is not yet good: only a room where bass is barely there earns the praise. */
+export const underSays = (db: number) => (bandOf(db).key === 'calm'
+  ? 'The bass barely reaches your bedroom. They planned it well.'
+  : 'Your bedroom is under the 60 dB line, but a dull thump still comes in. “Save their sleep” looks for a quieter plan.');
