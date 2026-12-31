@@ -4,7 +4,7 @@ import { SPEAKERS, SLEEP_LIMIT, inRoom, type SpeakerSize } from './sim/loudness'
 import { facing } from './sim/rig';
 import type { Street } from './sim/street';
 import { buildings } from './tally';
-import { floorChange, floorSays, louderSays, steps, type Setup } from './steps';
+import { floorChange, floorSays, louderSays, needs, steps, type Setup } from './steps';
 
 interface Picture { street: Street; before: Setup; after: Setup | null; home: number | null; size: SpeakerSize; place: string; /** Known to be in India. If nobody knows, the picture says nothing about the law. */ india: boolean }
 
@@ -18,7 +18,7 @@ const LAW = ['In India, loudspeakers need written permission. Outdoors they must
 /** The plan, as a picture to send to whoever is setting up the sound. */
 export async function poster(p: Picture): Promise<Blob> {
   await Promise.all(['44px Modak', `800 110px ${say}`, `600 34px ${say}`].map((f) => document.fonts.load(f, 'Ag0')));
-  const after = p.after, list = after ? steps(p.before, after, p.size) : [], louder = after ? louderSays(p.before, after, p.size) : '', more = louder ? 42 : 0, law = after && p.india ? 36 : 0, H = after ? 1010 + more + law + list.length * 58 : 1480;
+  const after = p.after, list = after ? steps(p.before, after, p.size) : [], notes = after ? [needs(p.before, after), louderSays(p.before, after, p.size)].filter(Boolean) : [], more = notes.length * 42, law = after && p.india ? 36 : 0, H = after ? 1010 + more + law + list.length * 58 : 1480;
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
@@ -32,7 +32,7 @@ export async function poster(p: Picture): Promise<Blob> {
   write(after ? `${were} → ${buildings(are)} awake` : `${buildings(were)} awake`, 44, 172, `800 ${after ? 96 : 110}px ${say}`);
   g.font = `600 32px ${say}`;
   g.fillText(fit(g, `${p.place}. ${SPEAKERS[p.size].label}.${after ? ` ${floorSays(floorChange(p.before, after))}` : ''}`, W - 100), 48, 224);
-  if (louder) g.fillText(louder, 48, 224 + more);
+  notes.forEach((text, i) => g.fillText(text, 48, 266 + i * 42));
   const side = after ? 542 : 1104, top = 254 + more, frame = view(after ? [p.before, after] : [p.before]);
   (after ? [p.before, after] : [p.before]).forEach((s, i) => {
     const x = 48 + i * (side + 20);

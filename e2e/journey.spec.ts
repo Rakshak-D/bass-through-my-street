@@ -19,6 +19,7 @@ test('drop the bass, save their sleep, compare, and share it', async ({ page }) 
   const card = page.locator('#result');
   await expect(card).toBeVisible({ timeout: test.info().timeout * 0.6 });
   await expect(card).toContainText('Dance floor: same average loudness.');
+  await expect(card).toContainText('You need two bass speakers. The dance floor stays where it is.');
   const [before, after] = (await card.innerText()).match(/\d+/g)!.map(Number);
   expect(after!).toBeLessThan(before! * 0.8);
   await expect.poll(() => count(page)).toBe(after);
@@ -519,6 +520,7 @@ test('a plan says so when somebody who stays awake gets louder, on the card, in 
   await picture;
   const written = await page.evaluate(() => (window as unknown as { written: string[] }).written);
   expect(written).toContain(words);
+  expect(written.join()).toContain('You need two bass speakers.');
   // The picture is passed on to people who cannot reach this test server.
   expect(written).toContain('bass-through-my-street-mocha.vercel.app');
   expect(written.join()).toContain('Map © OpenStreetMap contributors © OpenMapTiles.');

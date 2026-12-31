@@ -25,6 +25,12 @@ export function louderSays(before: Setup, after: Setup, size: SpeakerSize): stri
   return up.length ? `${up.length === 1 ? '1 building stays awake and gets' : `${up.length} buildings stay awake and get`} louder, ${up.length === 1 ? 'by' : 'up to'} ${decibels(Math.max(...up))} dB.` : '';
 }
 
+/** What the plan asks for and what it leaves alone. The steps say everything else. Only turned down, the party needs no such line. */
+export function needs(before: Setup, after: Setup): string {
+  const { heading, speaker } = after.reading, moved = metres(before.reading.speaker, speaker) >= 1 || heading !== before.reading.heading;
+  return [heading !== null && 'You need two bass speakers.', moved && metres(before.floor, after.floor) < 2 && 'The dance floor stays where it is.'].filter(Boolean).join(' ');
+}
+
 /** What to do, in words a cousin with a hired sound system can follow. */
 export function steps(before: Setup, after: Setup, size: SpeakerSize): string[] {
   const out: string[] = [], [a, b]: [Cell, Cell] = [before.reading.speaker, after.reading.speaker], moved = metres(a, b), { heading } = after.reading;

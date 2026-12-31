@@ -3,7 +3,7 @@ import { readShared, writeShared, type Shared } from '../src/link';
 import { view } from '../src/share';
 import { N } from '../src/sim/geo';
 import type { Reading } from '../src/sim/street';
-import { compass, floorChange, floorSays, louderSays, steps, tradeSays, type Setup } from '../src/steps';
+import { compass, floorChange, floorSays, louderSays, needs, steps, tradeSays, type Setup } from '../src/steps';
 
 const setup = (x: number, y: number, heading: number | null, lift = 0, bass = 0, fx = x, fy = y + 14): Setup => ({ reading: { speaker: { x, y }, heading, level: new Float32Array(), arrival: new Float32Array() } as Reading, floor: { x: fx, y: fy, r: 7 }, lift, bass });
 
@@ -45,6 +45,13 @@ describe('links', () => {
 });
 
 describe('the plan in words', () => {
+  it('says what a plan needs and what stays, and nothing when it only turns the bass down', () => {
+    const floor = [300, 314] as const, before = setup(300, 300, null);
+    expect(needs(before, setup(304, 300, 200, 1, 0, ...floor))).toBe('You need two bass speakers. The dance floor stays where it is.');
+    expect(needs(before, setup(356, 300, 200, 1))).toBe('You need two bass speakers.');
+    expect(needs(before, setup(310, 300, null, 0, 0, ...floor))).toBe('The dance floor stays where it is.');
+    expect(needs(before, setup(300, 300, null, 0, -4))).toBe('');
+  });
   it('names every step for a pair', () => {
     const list = steps(setup(300, 300, null), setup(326, 300, 157.5, 1.4, 0, 300, 314), 'dj');
     expect(list).toEqual(['Move the speakers 18 m east.', 'Face both speakers south, one 1.4 m behind the other.', 'On the back one: flip the polarity (Ø button) and add 4.1 ms of delay.', 'Set the bass 1.4 dB above full volume: the pair is weaker in front.']);

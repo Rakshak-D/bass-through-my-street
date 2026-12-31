@@ -29,7 +29,7 @@ import { turned as around, type Heading } from './sim/rig';
 import { DT, Stopped, Unsupported } from './sim/solver';
 import { Street, judge, turnDown, type Floor, type Reading, FLOOR_LEAST, FLOOR_R } from './sim/street';
 import { Way } from './sim/way';
-import { floorChange, floorSays, louderSays, steps, tradeSays, type Setup } from './steps';
+import { floorChange, floorSays, louderSays, needs, steps, tradeSays, type Setup } from './steps';
 import { FEW, TALLY, UNMAPPED, allClear, buildings, knowledge, roomSays, underSays, type Basis } from './tally';
 import { Thinker } from './thinker';
 
@@ -1259,13 +1259,13 @@ function report(home: number | null) {
   const s = state!, { before, after } = s;
   if (!before || !after) return;
   const were = s.street.awake(before.reading, s.size, before.bass + before.lift), are = s.street.awake(after.reading, s.size, after.bass + after.lift);
-  const box = $(home === null ? 'result' : 'answer'), list = steps(before, after, s.size), louder = louderSays(before, after, s.size);
+  const box = $(home === null ? 'result' : 'answer'), list = steps(before, after, s.size), louder = louderSays(before, after, s.size), need = needs(before, after);
   $('acts').hidden = home !== null;
   box.hidden = false;
   document.body.classList.toggle('has-result', home === null);
   box.innerHTML = `${home === null ? '<button type="button" class="round close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>' : ''}<div class="told" role="status">${s.sent ? '<p class="sent">This is the party plan you were sent.</p>' : ''}
 <p class="big-line">${home === null ? '' : `<em>${loudly(roomSays(heard(home), s.open, on))}</em>`}<b class="was">${were}</b><svg viewBox="0 0 24 24" aria-label="to"><path d="M3 12h17M14 6l6 6-6 6"/></svg><b>${are}</b> <span>${are === 1 ? 'building' : 'buildings'} awake.</span></p>
-<p class="same">${(home === null ? floorSays : tradeSays)(floorChange(before, after))}</p>${louder && `<p class="sent louder">${louder}</p>`}</div>
+<p class="same">${(home === null ? floorSays : tradeSays)(floorChange(before, after))}</p>${need && `<p class="needs">${need}</p>`}${louder && `<p class="sent louder">${louder}</p>`}</div>
 <ol class="steps"></ol>
 <div class="acts"><div class="swap" role="group" aria-label="Compare"><button type="button" data-spot="before" aria-pressed="${s.shown === 'before'}">Before</button><button type="button" data-spot="after" aria-pressed="${s.shown === 'after'}">After</button></div><button type="button" class="act main keep"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 20h14"/></svg><span>${neighbour ? 'Send them a better plan' : 'Save party plan'}</span></button></div>`;
   box.querySelector('ol')!.append(...list.map((t) => { const li = document.createElement('li'); li.textContent = t; return li; }));
