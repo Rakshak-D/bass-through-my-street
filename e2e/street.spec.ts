@@ -6,6 +6,32 @@ const alone = (page: Page, home = new URL(test.info().project.use.baseURL!).host
 const count = async (page: Page) => Number(await page.locator('#awake').textContent());
 const ready = async (page: Page, path = '/') => { await page.goto(path); await expect(page.locator('#start')).toBeEnabled(); };
 const party = async (page: Page) => { await page.locator('#start').click(); await expect.poll(() => count(page)).toBeGreaterThan(0); };
+for (const [how, lose] of [
+  ['the browser takes the pointer away', (el: Element) => { for (let id = 0; id < 9; id++) if (el.hasPointerCapture(id)) el.releasePointerCapture(id); }],
+  ['the button comes up unseen', (el: Element) => { el.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, buttons: 0, clientX: 400, clientY: 300, bubbles: true })); }],
+] as const) test(`the speaker is let go when ${how}`, async ({ page }) => {
+  // Without the camera's flight the speaker stays under the mouse.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await alone(page);
+  await ready(page);
+  await party(page);
+  await expect(page.locator('.pins')).not.toHaveClass(/adrift/);
+  const box = (await page.locator('.speaker').boundingBox())!, x = box.x + box.width / 2, y = box.y + box.height - 20;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 50, y, { steps: 5 });
+  await expect(page.locator('body')).toHaveClass(/driving/);
+  await page.locator('.speaker').evaluate(lose);
+  await expect(page.locator('body')).not.toHaveClass(/driving/, { timeout: 5000 });
+  // The new spot gets its own full count, and the mouse button that is still down moves nothing any more.
+  await expect.poll(() => page.url()).toContain('speaker=');
+  await page.mouse.move(x + 120, y, { steps: 3 });
+  await expect(page.locator('body')).not.toHaveClass(/driving/);
+  await page.mouse.up();
+  await page.locator('#save').click();
+  await expect(page.locator('#save')).toContainText(/Aiming|Trying spots/);
+});
+
 /** A map tile with one square building in it, written the way the map service does. */
 const tileWith = (x: number, y: number, half: number) => {
   const zig = (n: number) => (n << 1) ^ (n >> 31), pbf = new PbfWriter();

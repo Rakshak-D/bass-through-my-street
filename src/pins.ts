@@ -66,6 +66,8 @@ export class Pin {
     });
     this.el.addEventListener('pointermove', (e) => {
       if (!grip) return;
+      // The button came up where nobody was told, such as outside the window.
+      if (!e.buttons) return done(e);
       if (!grip.moving) {
         if (Math.hypot(e.clientX - grip.x, e.clientY - grip.y) < 4) return;
         grip.moving = carrying = true;
@@ -76,14 +78,15 @@ export class Pin {
       on.move(this.at);
     });
     const done = (e: PointerEvent) => {
-      const held = grip, moved = grip?.moving;
+      if (!grip) return;
+      const moved = grip.moving;
       grip = null;
       carrying = false;
       this.place();
       if (moved) on.end(this.at);
-      else if (held && e.type === 'pointerup') on.tap(e.clientX, e.clientY);
+      else if (e.type === 'pointerup') on.tap(e.clientX, e.clientY);
     };
-    this.el.addEventListener('pointerup', done);
-    this.el.addEventListener('pointercancel', done);
+    // Losing hold of the pointer without a word ends it too, or the pin would stay in the hand for ever.
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) this.el.addEventListener(type, done);
   }
 }
