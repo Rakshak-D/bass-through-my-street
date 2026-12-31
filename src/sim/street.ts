@@ -18,8 +18,8 @@ const AHEAD_M = 10;
 export const FLOOR_R = 5 / CELL;
 /** Nobody dances closer to the speaker than this, in metres. */
 export const FLOOR_LEAST = 4;
-/** The ground is remembered in squares this many cells wide. */
-const COARSE = 4, WIDE = N / COARSE;
+/** The ground is remembered in squares this many cells wide. Close to the speaker bass changes fast, and wider ones read some dance floors 1 to 3 dB wrong. */
+export const COARSE = 2, WIDE = N / COARSE;
 
 export interface Reading {
   speaker: Cell;
@@ -240,12 +240,13 @@ export class Street {
   /** How loud it is where people dance, in dB against one metre from the speaker. */
   floorLevel(r: Reading, floor: Floor): number {
     let sum = 0, n = 0;
-    for (let gy = 0; gy < WIDE; gy++) for (let gx = 0; gx < WIDE; gx++) {
-      const x = (gx + 0.5) * COARSE, y = (gy + 0.5) * COARSE;
-      if (Math.hypot(x - floor.x, y - floor.y) > floor.r) continue;
+    const from = (c: number) => Math.max(0, Math.floor(c - floor.r)), to = (c: number) => Math.min(N - 1, Math.floor(c + floor.r));
+    // Every open cell with its middle inside the circle counts once, so the average is over the circle that is drawn.
+    for (let y = from(floor.y); y <= to(floor.y); y++) for (let x = from(floor.x); x <= to(floor.x); x++) {
+      if (this.scene.ids[y * N + x] || Math.hypot(x + 0.5 - floor.x, y + 0.5 - floor.y) > floor.r) continue;
       // A quick guess has no wave run behind it: distance and direction only.
-      const p = r.ground ? r.ground[gy * WIDE + gx]! : this.scene.ids[Math.floor(y) * N + Math.floor(x)] ? -1 : 10 ** ((directivityDb(r.speaker, { x, y }, r.heading) - 20 * Math.log10(Math.max(1, metres(r.speaker, { x, y })))) / 10);
-      if (p >= 0) { sum += p; n++; }
+      sum += r.ground ? r.ground[Math.floor(y / COARSE) * WIDE + Math.floor(x / COARSE)]! : 10 ** ((directivityDb(r.speaker, { x, y }, r.heading) - 20 * Math.log10(Math.max(1, metres(r.speaker, { x, y })))) / 10);
+      n++;
     }
     return n ? 10 * Math.log10(Math.max(sum / n, 1e-12)) : -120;
   }

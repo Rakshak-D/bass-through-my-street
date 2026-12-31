@@ -12,7 +12,7 @@ import { buildCity } from '../src/city/mesh';
 import { parseCoordinates } from '../src/data/places';
 import { hearing } from '../src/sim/hearing';
 import { onRoad } from '../src/sim/road';
-import { FLOOR_LEAST, Street, judge, price, turnDown, type Reading } from '../src/sim/street';
+import { COARSE, FLOOR_LEAST, FLOOR_R, Street, judge, price, turnDown, type Reading } from '../src/sim/street';
 import { Way } from '../src/sim/way';
 import { SLEEP_LIMIT, bandOf, inRoom } from '../src/sim/loudness';
 
@@ -234,6 +234,38 @@ describe('room to dance', () => {
     expect(short.far).toBeGreaterThanOrEqual(FLOOR_LEAST);
     expect(short.far).toBeLessThan(10);
     expect(tiny).toMatchObject({ open: true, inYard: false });
+  });
+});
+
+describe('how loud it is where people dance', () => {
+  const load = (c: LngLat) => assemble(c, tilesAround(c, CITY_M).map(({ x, y }) => ({ x, y, bytes: new Uint8Array(readFileSync(`public/tiles/${x}-${y}.bin`)) })));
+  for (const [i, d] of DEMOS.entries()) it(`is the average over every open square in the circle in ${d.name}`, () => {
+    const street = new Street(d.center, load(d.center).buildings), speaker = street.stand(d.center)!, { ids } = street.scene;
+    // As steep as real bass near the speaker, with ripples as short as a wall can make them (half a wave, 2.7 m).
+    const power = (x: number, y: number) => { const m = Math.max(1, metres(speaker, { x, y })); return (1 + 0.6 * Math.cos((2 * Math.PI * m) / 2.7) * Math.cos((2 * Math.PI * x * CELL) / 5.4)) / m ** 2; };
+    const energy = new Float32Array(N * N).map((_, k) => power(k % N, Math.floor(k / N)) * Math.max(1, metres(speaker, { x: k % N, y: Math.floor(k / N) })));
+    const ground = (street as unknown as { pave(s: typeof speaker, e: Float32Array, open: number): Float32Array }).pave(speaker, energy, 1), reading = { speaker, heading: null, ground } as Reading;
+    expect(ground).toHaveLength((N / COARSE) ** 2);
+    let spots = 0, off = 0;
+    for (let k = 0; spots < 60; k++) {
+      const a = k * 2.4, m = 8 + (k % 23) * 0.73, floor = { x: speaker.x + (Math.cos(a) * m) / CELL, y: speaker.y + (Math.sin(a) * m) / CELL, r: FLOOR_R };
+      if (!street.clear(floor.x, floor.y, 1)) continue;
+      let sum = 0, n = 0;
+      for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (!ids[at(x, y)] && Math.hypot(x + 0.5 - floor.x, y + 0.5 - floor.y) <= floor.r) { sum += power(x, y); n++; }
+      const wrong = Math.abs(street.floorLevel(reading, floor) - 10 * Math.log10(sum / n));
+      spots++;
+      off += wrong;
+      // With squares of 2.8 m, as before, this was up to 1 dB.
+      expect(wrong, `spot ${k} on street ${i}`).toBeLessThan(0.35);
+    }
+    expect(off / spots).toBeLessThan(0.1);
+  });
+  it('leaves the walls out, and knows a circle with no open ground from silence', () => {
+    const street = new Street(frame.center, [{ rings: [box(300, 300, 340, 340)], height: 6 }]), speaker = { x: 320, y: 280 }, ground = new Float32Array((N / COARSE) ** 2).fill(0.01), reading = { speaker, heading: null, ground } as Reading;
+    // Half of this circle is wall. The half that is open is as loud as everywhere else.
+    expect(street.floorLevel(reading, { x: 320, y: 300, r: FLOOR_R })).toBeCloseTo(-20, 4);
+    expect(street.floorLevel(reading, { x: 320, y: 320, r: FLOOR_R })).toBe(-120);
+    expect(street.floorLevel(reading, { x: 1, y: N - 1, r: FLOOR_R })).toBeCloseTo(-20, 4);
   });
 });
 

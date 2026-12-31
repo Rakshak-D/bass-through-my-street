@@ -232,7 +232,7 @@ test('a dare is won by doing something, not by pressing play', async ({ page }) 
   await expect(dare).toHaveText('Beat 70');
   await page.locator('#save').click();
   await expect(page.locator('#result')).toBeVisible({ timeout: test.info().timeout * 0.6 });
-  await expect(dare).toHaveText('30 is yours');
+  await expect(dare).toHaveText('28 is yours');
 });
 
 test('a link with nonsense for a plan opens the party in it', async ({ page }) => {

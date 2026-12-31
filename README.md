@@ -37,16 +37,16 @@ All four streets saved in the app, two sizes, speakers standing where the app fi
 
 | Street | Size | Before | Only turned on the spot | Save their sleep | Turning down instead would cost |
 |---|---|---|---|---|---|
-| Indiranagar, Bengaluru (656 buildings) | DJ | 64 | 41 (−36%) | **30 (−53%)** | 4.5 dB |
-| | Wedding | 240 | 150 (−37%), floor −0.7 dB | **124 (−48%)** | 5.1 dB |
-| Dadar, Mumbai (240) | DJ | 48 | 34 (−29%) | **19 (−60%)** | 7.7 dB |
-| | Wedding | 154 | 113 (−27%), floor −0.9 dB | **86 (−44%)** | 6.8 dB |
-| Karol Bagh, Delhi (381) | DJ | 45 | 30 (−33%) | **19 (−58%)** | 6.7 dB |
-| | Wedding | 169 | 93 (−45%), floor −1.3 dB | **76 (−55%)** | 6.7 dB |
-| Shivamogga (129) | DJ | 21 | 9 (−57%), floor −0.7 dB | **3 (−86%)** | 6.6 dB |
-| | Wedding | 111 | 48 (−57%), floor −1.7 dB | **40 (−64%)** | 9.1 dB |
+| Indiranagar, Bengaluru (656 buildings) | DJ | 64 | 41 (−36%) | **28 (−56%)** | 5.4 dB |
+| | Wedding | 240 | 150 (−37%), floor −0.7 dB | **122 (−49%)** | 5.4 dB |
+| Dadar, Mumbai (240) | DJ | 48 | 34 (−29%) | **23 (−52%)** | 6.1 dB |
+| | Wedding | 154 | 113 (−27%), floor −0.9 dB | **93 (−40%)** | 6.3 dB |
+| Karol Bagh, Delhi (381) | DJ | 45 | 30 (−33%) | **20 (−56%)** | 5.1 dB |
+| | Wedding | 169 | 93 (−45%), floor −1.3 dB | **74 (−56%)** | 6.9 dB |
+| Shivamogga (129) | DJ | 21 | 9 (−57%), floor −0.7 dB | **4 (−81%)** | 6.4 dB |
+| | Wedding | 111 | 48 (−57%), floor −1.8 dB | **44 (−60%)** | 7.9 dB |
 
-Buildings awake, as the app estimates them. In every "Save their sleep" result the dance floor lost less than 0.1 dB, and the party moved 3 to 18 metres. The last column is how far the bass would have to come down, with nothing moved, to wake as few. The code is in [`src/bench.ts`](src/bench.ts).
+Buildings awake, as the app estimates them. In every "Save their sleep" result the average over every 0.7 m square of the dance floor stayed within 0.2 dB, and the party moved 3 to 18 metres. The last column is how far the bass would have to come down, with nothing moved, to wake as few. The code is in [`src/bench.ts`](src/bench.ts).
 
 A house party has one speaker, so there is nothing to aim. There the app only moves it and turns it down.
 

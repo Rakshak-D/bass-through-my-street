@@ -18,6 +18,9 @@ export interface Laid {
 }
 type Stop = () => boolean;
 
+/** How many readings to keep. Each holds 0.6 MB of ground, so a device with little memory, or one that does not say, keeps 14 MB of them instead of 35. */
+const KEPT = ((navigator as { deviceMemory?: number }).deviceMemory ?? 0) > 4 ? 60 : 24;
+
 /** Keeps the last few answers. Asking again for a recent one costs nothing. */
 export class Recent<V> {
   private kept = new Map<string, V>();
@@ -41,7 +44,7 @@ export class Engine {
   private solver = new WaveSolver();
   private streets = new Recent<{ data: StreetData; street: Street; buildings: Building[] }>(5);
   private laying = new Recent<Promise<Laid>>(4);
-  private heard = new Recent<Reading>(60);
+  private heard = new Recent<Reading>(KEPT);
   private line: Promise<unknown> = Promise.resolve();
   private count = 0;
   private playing = 0;

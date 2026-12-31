@@ -1538,7 +1538,7 @@ async function betterPlan() {
 }
 
 /** Where the story's party should stand: what "Save their sleep" answers on this street. The engine still works out every number. */
-const STORY = { speaker: [77.64126, 12.97174] as LngLat, heading: 2.5 };
+const STORY = { speaker: [77.6412613, 12.9718778] as LngLat, heading: 200 };
 async function story() {
   if (document.body.classList.contains('story')) return;
   truth.close();
@@ -1562,7 +1562,7 @@ async function story() {
     async play() { await power(true); clearTimeout(coached); cast.coach = false; Object.assign(taught, { drive: true, visit: true }); },
     before: setupNow,
     async after() {
-      const s = state!, before = setupNow(), cell = s.street.stand(STORY.speaker)!, reading = await thinker.listen(s.id, cell, STORY.heading);
+      const s = state!, before = setupNow(), cell = s.street.linked(STORY.speaker)!, reading = await thinker.listen(s.id, cell, STORY.heading);
       const v = judge(before.reading, s.street.floorLevel(before.reading, before.floor), reading, s.street.floorLevel(reading, before.floor), { protect: -1, size: s.size, trim: 0, pane: 'open', floor: before.floor });
       return { reading, floor: before.floor, lift: v.lift, bass: -v.down };
     },
