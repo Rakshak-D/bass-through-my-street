@@ -38,6 +38,87 @@ test('drop the bass, save their sleep, compare, and share it', async ({ page }) 
   expect(faults).toEqual([]);
 });
 
+test('a plan for the whole street outlives a look into a bedroom', async ({ page }) => {
+  test.slow();
+  const faults: string[] = [];
+  page.on('pageerror', (e) => faults.push(e.message));
+  await alone(page);
+  await ready(page);
+  await page.locator('#start').click();
+  await expect.poll(() => count(page)).toBeGreaterThan(0);
+  await page.locator('#save').click();
+  const card = page.locator('#result'), home = page.locator('#home'), side = (name: string) => card.getByRole('button', { name });
+  await expect(card).toBeVisible({ timeout: test.info().timeout * 0.6 });
+  const told = await card.innerText(), [before, after] = told.match(/\d+/g)!.map(Number);
+  // Up on a roof and back down into its bedroom: the plan waits, and sharing still gives the plan.
+  const lookInside = async () => {
+    await page.keyboard.press('v');
+    await expect(card).toBeHidden();
+    await page.locator('#up-back').click();
+    await expect(home).toBeVisible();
+    await expect(card).toBeHidden();
+  };
+  await lookInside();
+  const picture = page.waitForEvent('download');
+  await page.locator('#share-now').click();
+  expect((await picture).suggestedFilename()).toBe('party-plan.png');
+  await page.locator('#home-close').click();
+  await expect(card).toBeVisible();
+  expect(await card.innerText()).toBe(told);
+  await expect.poll(() => count(page)).toBe(after);
+  // The card comes back on the side it was left on, and still works.
+  await side('Before').click();
+  await expect.poll(() => count(page)).toBe(before);
+  await lookInside();
+  await page.keyboard.press('Escape');
+  await expect(side('Before')).toHaveAttribute('aria-pressed', 'true');
+  await side('After').click();
+  await expect.poll(() => count(page)).toBe(after);
+  // Put away, it stays away until somebody asks again. The answer is the same one, at once.
+  await side('Close').click();
+  await expect(card).toBeHidden();
+  await lookInside();
+  await page.locator('#home-close').click();
+  await expect(home).toBeHidden();
+  await expect(card).toBeHidden();
+  await page.locator('#save').click();
+  await expect(card).toBeVisible({ timeout: 2000 });
+  expect(await card.innerText()).toBe(told);
+  // Another loudness is another party.
+  await page.locator('#fader').press('ArrowDown');
+  await expect(card).toBeHidden();
+  await lookInside();
+  await page.locator('#home-close').click();
+  await expect(home).toBeHidden();
+  await expect(card).toBeHidden();
+  expect(faults).toEqual([]);
+});
+
+test('an answer for one bedroom takes the place of the plan for the street', async ({ page }) => {
+  test.slow();
+  await alone(page);
+  await ready(page);
+  await page.locator('#start').click();
+  await expect.poll(() => count(page)).toBeGreaterThan(0);
+  await page.locator('#save').click();
+  const card = page.locator('#result'), answer = page.locator('#answer');
+  await expect(card).toBeVisible({ timeout: test.info().timeout * 0.4 });
+  await page.keyboard.press('v');
+  await page.locator('#up-back').click();
+  // Called off halfway, the street keeps its plan.
+  await page.locator('#kinder').click();
+  await expect(page.locator('#kinder')).toHaveClass(/busy/);
+  await page.locator('#home-close').click();
+  await expect(card).toBeVisible();
+  await page.keyboard.press('v');
+  await page.locator('#up-back').click();
+  await page.locator('#kinder').click();
+  await expect(answer).toBeVisible({ timeout: test.info().timeout * 0.4 });
+  await page.locator('#home-close').click();
+  await expect(page.locator('#home')).toBeHidden();
+  await expect(card).toBeHidden();
+});
+
 test('a phone that refuses sound still shows the party, and says so', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 640 });
   await page.addInitScript(() => { AudioContext.prototype.resume = () => new Promise(() => {}); Object.defineProperty(AudioContext.prototype, 'state', { get: () => 'suspended' }); });

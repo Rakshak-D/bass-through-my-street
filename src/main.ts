@@ -56,6 +56,10 @@ interface State {
   /** The waves for this spot could not be worked out. */
   failed: boolean;
   home: number | null; quiet: QuietPlace | null; open: boolean; before: Setup | null; after: Setup | null;
+  /** The home the answer was made for, or null when it is for the whole street. */
+  asked: number | null;
+  /** Which of the two is on the street now, and whether the card is wanted once no home is open. */
+  shown: 'before' | 'after'; card: boolean;
   /** Where people dance, and whether somebody put it there by hand. */
   floor: Floor; placed: boolean;
   /** Which way a pair of subwoofers faces, and the extra drive that keeps the dance floor as loud as before. */
@@ -256,7 +260,7 @@ function grounded() {
 function build({ id, data, buildings, made, mesh }: Laid, place: string, size: SpeakerSize, added: Building[] = [], rolling = false) {
   const open = state?.open ?? true, old = rolling ? state : null;
   const street = new Street(data.center, buildings, made);
-  state = { id, data, street, way: new Way(street, data.roads), place, size, added, now: null, reading: null, failed: false, home: null, quiet: null, open, before: null, after: null, floor: { x: N / 2, y: N / 2, r: FLOOR_R }, placed: false, heading: null, lift: 0, seen: null, names: new Map() };
+  state = { id, data, street, way: new Way(street, data.roads), place, size, added, now: null, reading: null, failed: false, home: null, quiet: null, open, before: null, after: null, asked: null, shown: 'after', card: false, floor: { x: N / 2, y: N / 2, r: FLOOR_R }, placed: false, heading: null, lift: 0, seen: null, names: new Map() };
   bias = null;
   let carry: { from: Int32Array; by: Cell } | undefined;
   if (old) {
@@ -494,15 +498,21 @@ const fader = new Fader($('fader'), (_, byHand) => {
   map.triggerRepaint();
 });
 
+/** Keeps a finished answer, with the kinder setup on the street. */
+const keepAnswer = (s: State, before: Setup, after: Setup, asked: number | null = null) => Object.assign(s, { before, after, asked, shown: 'after', card: true });
 /** The before and after belong to one home, one speaker and one loudness. */
 function forgetAnswer() {
   // The story keeps its answer on the street while it walks in and out of a bedroom.
   if (document.body.classList.contains('story')) return;
   const had = !!state?.before;
-  if (state) state.before = state.after = null;
+  if (state) state.before = state.after = state.asked = null;
   if (had && state?.seen) city.setLevels(state.seen);
-  $('answer').hidden = $('result').hidden = true;
+  hideAnswer();
   $('result').classList.remove('ending');
+}
+/** Takes the card away and nothing else: a plan for the whole street outlives a look into a bedroom. */
+function hideAnswer() {
+  $('answer').hidden = $('result').hidden = true;
   $('acts').hidden = false;
   document.body.classList.remove('has-result');
 }
@@ -896,7 +906,8 @@ const heard = (i: number) => roomDb(state!.seen![i]!, state!.open ? 'open' : 'cl
 function visit(i: number, quiet: QuietPlace | null = null) {
   const s = state;
   if (!s?.now) return;
-  if (s.home !== i) { callOff(); forgetAnswer(); }
+  // An answer for another bedroom is over. A plan for the whole street only steps aside.
+  if (s.home !== i) { callOff(); if (s.asked === null) hideAnswer(); else forgetAnswer(); }
   s.home = i;
   s.quiet = quiet ?? s.data.quiet.find((q) => s.street.nearestBuilding(q.at, 15) === i) ?? null;
   taught.visit = true;
@@ -951,7 +962,8 @@ function leaveHome(back = false) {
   cast.bed = null;
   city.pick = -1;
   if (state) state.home = state.quiet = null;
-  forgetAnswer();
+  // Back on the street, the street's own plan is still standing there.
+  if (back && state?.before && state.asked === null) { if (state.card) report(null); } else forgetAnswer();
   crowd();
   listen();
 }
@@ -1071,11 +1083,22 @@ async function letThemSleep(): Promise<boolean> {
   if (seeking) { callOff(); return false; }
   const home = s.home, buttons = [$<HTMLButtonElement>('kinder'), $<HTMLButtonElement>('save')];
   if (home !== null && $('kinder').hidden) return false;
+  if (home === null && s.before && s.after) {
+    // The plan for this very party is known already. Show it again instead of looking for a better one.
+    const { after } = s, back = s.shown === 'before';
+    s.shown = 'after';
+    s.card = true;
+    if (!on) await power(true);
+    if (back && state === s && s.after === after) await present(after);
+    if (state === s && s.after === after && s.home === null) report(null);
+    return true;
+  }
   if (!on) await power(true);
   if (state !== s || !exact(s)) return false;
   if (home === null && !s.street.awake(s.reading, s.size, fader.value + s.lift)) { say(allClear(s.street.scene.buildings.length, s.data.missing), 7000); return false; }
   sheet(false);
-  forgetAnswer();
+  // The street's plan stays until there is an answer for this bedroom to take its place.
+  if (s.asked !== null) forgetAnswer();
   const before = setupNow(), pane = s.open ? 'open' : 'closed', trim = before.bass + before.lift;
   const job = (seeking = new AbortController());
   const words = (text: string, done = 0) => buttons.forEach((b) => { b.querySelector('span')!.textContent = text; b.style.setProperty('--done', `${done}`); });
@@ -1111,8 +1134,7 @@ async function letThemSleep(): Promise<boolean> {
     say('This is already the kindest place here. Turn the bass down to wake fewer.', 7000);
     return false;
   }
-  s.before = before;
-  s.after = after;
+  keepAnswer(s, before, after, home);
   await present(after);
   if (state !== s || s.home !== home || s.after !== after) return false;
   writeLink();
@@ -1145,16 +1167,25 @@ function report(home: number | null) {
 <p class="big-line">${home === null ? '' : `<em>${asleep ? 'They can sleep.' : 'Quieter, not quiet.'}</em>`}<b class="was">${were}</b><svg viewBox="0 0 24 24" aria-label="to"><path d="M3 12h17M14 6l6 6-6 6"/></svg><b>${are}</b> <span>buildings awake.</span></p>
 <p class="same">${floorSays(floorChange(before, after))}</p></div>
 <ol class="steps"></ol>
-<div class="acts"><div class="swap" role="group" aria-label="Compare"><button type="button" data-spot="before" aria-pressed="false">Before</button><button type="button" data-spot="after" aria-pressed="true">After</button></div><button type="button" class="act main keep"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 20h14"/></svg><span>${neighbour ? 'Send them a better plan' : 'Save party plan'}</span></button></div>`;
+<div class="acts"><div class="swap" role="group" aria-label="Compare"><button type="button" data-spot="before" aria-pressed="${s.shown === 'before'}">Before</button><button type="button" data-spot="after" aria-pressed="${s.shown === 'after'}">After</button></div><button type="button" class="act main keep"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 20h14"/></svg><span>${neighbour ? 'Send them a better plan' : 'Save party plan'}</span></button></div>`;
   box.querySelector('ol')!.append(...list.map((t) => { const li = document.createElement('li'); li.textContent = t; return li; }));
   box.querySelectorAll<HTMLElement>('[data-spot]').forEach((b) => b.addEventListener('click', () => {
     if (!s.before || !s.after || b.getAttribute('aria-pressed') === 'true') return;
     box.querySelectorAll('[data-spot]').forEach((o) => o.setAttribute('aria-pressed', `${o === b}`));
-    void present(b.dataset['spot'] === 'after' ? s.after : s.before);
+    s.shown = b.dataset['spot'] as 'before' | 'after';
+    void present(s[s.shown]!);
   }));
-  box.querySelector('.close')?.addEventListener('click', () => forgetAnswer());
+  box.querySelector('.close')?.addEventListener('click', closeCard);
   box.querySelector('.keep')!.addEventListener('click', () => void share());
   if (home !== null) frameHome();
+}
+
+/** Closing the card leaves the kinder party playing, and "Save their sleep" brings the card back. Closed on "Before", the plan is turned down. */
+function closeCard() {
+  const s = state;
+  if (s?.shown !== 'after') return forgetAnswer();
+  s.card = false;
+  hideAnswer();
 }
 
 /** Comes closer and looks down, so the shape of the bass, the dancers and the homes behind them fit in one picture. */
@@ -1199,7 +1230,7 @@ async function share() {
   const url = address({ dare: { beat: awake, size: s.size, bass: fader.value } });
   const text = s.after ? `Same party, ${s.street.awake(s.after.reading, s.size, s.after.bass + s.after.lift)} buildings awake instead of ${s.street.awake(s.before!.reading, s.size, s.before!.bass + s.before!.lift)}${s.place ? ` in ${s.place}` : ''}. The plan:` : `My speaker keeps ${awake} buildings awake${s.place ? ` in ${s.place}` : ''}. Can you do better?`;
   try {
-    const blob = await poster({ street: s.street, before: s.before ?? now, after: s.after, home: s.home, size: s.size, place: s.place, india: clock?.india ?? inIndia(s.data.center) });
+    const blob = await poster({ street: s.street, before: s.before ?? now, after: s.after, home: s.after && s.asked === null ? null : s.home, size: s.size, place: s.place, india: clock?.india ?? inIndia(s.data.center) });
     await send({ file: new File([blob], s.after ? 'party-plan.png' : 'bass-through-my-street.png', { type: 'image/png' }), text, url, done: s.after ? 'Party plan saved and link copied.' : 'Picture saved and link copied.' });
   } catch (e) {
     if ((e as Error).name !== 'AbortError') { console.warn(e); say('The picture could not be made. Try again.'); }
@@ -1460,7 +1491,7 @@ async function story() {
     },
     awake: (x) => state!.street.awake(x.reading, state!.size, x.bass + x.lift),
     visit, leave: () => leaveHome(), close: () => frameParty(),
-    present(x) { Object.assign(state!, { before: setupNow(), after: x }); return present(x); },
+    present(x) { keepAnswer(state!, setupNow(), x); return present(x); },
     async sweep(ms) {
       const s = state!, box = s.street.lngLat(s.reading!.speaker), t0 = performance.now();
       if (calmMotion) return;
@@ -1476,7 +1507,7 @@ async function story() {
       auditioning = false;
       if (state?.home != null) leaveHome();
       if (!started || !before || !after || !state) return forgetAnswer();
-      Object.assign(state, { before, after });
+      keepAnswer(state, before, after);
       report(null);
       $('result').classList.add('ending');
       writeLink();
@@ -1815,7 +1846,7 @@ addEventListener('keydown', (e) => {
     if (outline) stopDrawing();
     else if (unprobe) unprobe();
     else if (!$('sheet').hidden) sheet(false);
-    else if (!$('result').hidden) forgetAnswer();
+    else if (!$('result').hidden) closeCard();
     else if (state?.home != null) leaveHome(true);
   }
 });
