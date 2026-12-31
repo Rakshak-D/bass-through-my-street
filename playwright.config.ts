@@ -20,7 +20,7 @@ export default defineConfig({
   },
   projects: [
     { name: 'waves', testMatch: 'waves.spec.ts', use: { baseURL: 'http://127.0.0.1:5199' } },
-    { name: 'journey', testMatch: ['journey.spec.ts', 'search.spec.ts'], use: { baseURL: site ?? 'http://127.0.0.1:5297' } },
+    { name: 'journey', testMatch: ['journey.spec.ts', 'search.spec.ts', 'sound.spec.ts'], use: { baseURL: site ?? 'http://127.0.0.1:5297' } },
   ],
   webServer: [
     { command: 'npx vite --port 5199 --strictPort --host 127.0.0.1', url: 'http://127.0.0.1:5199/tiles/index.json', reuseExistingServer: !process.env.CI },

@@ -7,6 +7,26 @@ export type BeatName = keyof typeof BEATS;
 export interface Spot { ear: Ear; db: number; level?: number; away?: number; pan?: number }
 
 const amp = (db: number) => 10 ** (db / 20);
+/** How loud the built-in beats are by `loudness`, in dB under full scale. Songs are brought to the same. */
+const BEATS_DB = -16.5;
+/** What a modern song usually measures, for files that cannot be measured. */
+const USUAL_DB = -10;
+/** Under this nobody hears anything. */
+const SILENT_DB = -70;
+
+/** How loud a tune is on average, in dB under full scale. Breaks and quiet beginnings do not count, or a song would be made too loud for its chorus. */
+export function loudness(sides: Float32Array[], rate: number) {
+  const step = Math.round(rate * 0.4), blocks: number[] = [];
+  for (let from = 0; from < (sides[0]?.length ?? 0); from += step) {
+    let sum = 0, n = 0;
+    for (const d of sides) for (let i = from; i < Math.min(d.length, from + step); i++, n++) sum += d[i]! ** 2;
+    blocks.push(sum / n);
+  }
+  const mean = (list: number[]) => list.reduce((a, b) => a + b, 0) / Math.max(1, list.length), all = mean(blocks);
+  return 10 * Math.log10(mean(blocks.filter((b) => b >= all / 10)) || 1e-12);
+}
+/** How much a song is turned up or down to be as loud as the beats. A very quiet one is not blown up without end. */
+export const evenOut = (db: number) => amp(Math.min(12, BEATS_DB - db));
 
 /** Beat, street, wall and room. Everything is made here: no samples, no downloads. */
 export class Sound {
@@ -28,7 +48,11 @@ export class Sound {
   private low!: BiquadFilterNode;
   private made = new Map<BeatName, AudioBuffer>();
   /** Your own song: streamed when the browser can, unpacked in memory when it cannot. */
-  private own: { stream: HTMLAudioElement; node: MediaElementAudioSourceNode } | { buffer: AudioBuffer } | null = null;
+  private own: ({ stream: HTMLAudioElement; node: MediaElementAudioSourceNode } | { buffer: AudioBuffer }) & { size: number } | null = null;
+  /** How much the tune that is on is turned up or down. */
+  private size = 1;
+  /** Where the loudness is on its way to, in dB, so it can be picked up in the middle. Nothing while no tune is on. */
+  private slope: { from: number; to: number; at: number; secs: number } | null = null;
   private peak = 0.1;
   private beat: BeatName = 'baraat';
   private where: Spot = { ear: 'street', db: 0 };
@@ -41,7 +65,7 @@ export class Sound {
   /** Is a tune wanted right now, whatever the browser thinks of it? */
   private wanted = false;
 
-  private async ready() {
+  private open() {
     if (!this.ctx) {
       const ctx = (this.ctx = new AudioContext({ latencyHint: 'interactive' }));
       // A phone call, a locked screen or another app can take the sound away at any time.
@@ -85,8 +109,13 @@ export class Sound {
       crickets(ctx).connect(this.night).connect(this.master);
       this.master.connect(limiter).connect(ctx.destination);
     }
-    if (this.ctx.state === 'suspended') await this.ctx.resume();
     return this.ctx;
+  }
+  /** Awake as well, which a browser may put off until somebody touches the page. */
+  private async ready() {
+    const ctx = this.open();
+    if (ctx.state === 'suspended') await ctx.resume();
+    return ctx;
   }
 
   async play() {
@@ -107,8 +136,11 @@ export class Sound {
       loop.start();
       this.source = loop;
     }
-    this.source.connect(this.low);
-    this.source.connect(this.wall[0]!);
+    this.size = this.own?.size ?? 1;
+    const even = new GainNode(ctx, { gain: this.size });
+    this.source.connect(even);
+    even.connect(this.low);
+    even.connect(this.wall[0]!);
     this.playing = true;
     this.onHeld(false);
     this.listenFrom(this.where);
@@ -116,7 +148,9 @@ export class Sound {
 
   /** Nobody is looking: no sound from a page in the background. It carries on where it was. */
   private async away(hidden: boolean) {
-    if (!this.ctx || !this.wanted) return;
+    if (!this.ctx) return;
+    // With no tune on there is nothing to bring back, and whatever plays next wakes the sound itself.
+    if (!this.wanted) return void (hidden && this.ctx.suspend().catch(() => undefined));
     const song = this.own && 'stream' in this.own ? this.own.stream : null;
     try {
       if (hidden) { song?.pause(); await this.ctx.suspend(); }
@@ -149,15 +183,30 @@ export class Sound {
     const h = hearing(ear, db, level, away);
     const slide = (p: AudioParam, v: number, s = 0.06) => p.setTargetAtTime(v, this.ctx!.currentTime, s);
     this.wall.forEach((f, i) => slide(f.gain, h.duller[i]! - h.duller[i + 1]!));
-    slide(this.level.gain, this.playing ? amp(h.gainDb) : 0, this.playing ? 0.06 : 0.03);
+    this.louden(h.gainDb);
     slide(this.dry.gain, 1 - h.echo * 0.6);
     slide(this.wet.gain, h.echo);
     slide(this.rumble.gain, ear === 'street' ? 0 : 0.5);
     slide(this.rattle.gain, this.playing ? h.rattle * 0.5 : 0);
     slide(this.pan.pan, pan * (ear === 'roof' ? 0.85 : ear === 'open' ? 0.55 : 0.2));
-    // Sleep has a sound of its own, and far homes are mostly made of it.
-    slide(this.fan.gain, ear === 'open' || ear === 'closed' ? 0.034 : 0, 0.3);
-    slide(this.night.gain, ear === 'roof' ? 0.022 : ear === 'open' ? 0.013 : ear === 'closed' ? 0.002 : 0, 0.3);
+    // Sleep has a sound of its own, and far homes are mostly made of it. Stop means stop, for the fan and the crickets too.
+    const room = this.playing ? ear : 'street', s = this.playing ? 0.3 : 0.06;
+    slide(this.fan.gain, room === 'open' || room === 'closed' ? 0.034 : 0, s);
+    slide(this.night.gain, room === 'roof' ? 0.022 : room === 'open' ? 0.013 : room === 'closed' ? 0.002 : 0, s);
+  }
+
+  /** Quieter at once, louder in a steady climb: ears that have settled in a far home are not hit by the whole street. */
+  private louden(db: number) {
+    const gain = this.level.gain, now = this.ctx!.currentTime, s = this.slope;
+    if (this.playing && s?.to === db) return;
+    const was = s && s.from + (s.to - s.from) * Math.min(1, (now - s.at) / s.secs);
+    if (was !== null) { gain.cancelScheduledValues(now); gain.setValueAtTime(amp(was), now); }
+    if (!this.playing) { this.slope = null; gain.setTargetAtTime(0, now, 0.03); return; }
+    if (was === null) { this.slope = { from: db, to: db, at: now, secs: 1 }; gain.setTargetAtTime(amp(db), now, 0.06); return; }
+    // 29 dB, from the furthest homes to the street, takes 0.4 s.
+    const secs = db > was ? Math.max(0.1, Math.min(0.6, (db - was) / 72)) : 0.12;
+    this.slope = { from: was, to: db, at: now, secs };
+    gain.exponentialRampToValueAtTime(amp(db), now + secs);
   }
 
   /** How hard the bass is hitting right now, 0 to 1. */
@@ -167,7 +216,7 @@ export class Sound {
     let sum = 0;
     for (const v of this.samples) sum += v * v;
     // Measured against the song's own loudest bass, so quiet recordings hit just as hard.
-    const rms = Math.sqrt(sum / this.samples.length);
+    const rms = Math.sqrt(sum / this.samples.length) / this.size;
     this.peak = Math.max(0.06, rms, this.peak * (1 - dt * 0.04));
     const now = rms / this.peak;
     return (this.pulse = Math.max(now, this.pulse - dt * 4));
@@ -199,7 +248,8 @@ export class Sound {
 
   /** Any file at all may be tried. Being played is the only test that counts. */
   async useSong(file: File) {
-    const ctx = await this.ready();
+    // Not `ready`: a song dropped on the page before the first click would wait for that click.
+    const ctx = this.open();
     const stream = new Audio();
     stream.loop = true;
     stream.preload = 'auto';
@@ -212,19 +262,19 @@ export class Sound {
       stream.load();
     });
     if (plays) {
+      const db = await measure(file);
+      if (db < SILENT_DB) { URL.revokeObjectURL(url); throw new Error(SILENT); }
       this.forget();
-      this.own = { stream, node: ctx.createMediaElementSource(stream) };
+      this.own = { stream, node: ctx.createMediaElementSource(stream), size: evenOut(db) };
       return;
     }
     URL.revokeObjectURL(url);
     if (file.size > 60_000_000) throw new Error('That file is too big to open here. Try an MP3.');
-    try {
-      const buffer = await ctx.decodeAudioData(await file.arrayBuffer());
-      this.forget();
-      this.own = { buffer };
-    } catch {
-      throw new Error('No sound found in that file. Try an MP3.');
-    }
+    const buffer = await file.arrayBuffer().then((b) => ctx.decodeAudioData(b)).catch(() => { throw new Error('No sound found in that file. Try an MP3.'); });
+    const db = level(buffer);
+    if (db < SILENT_DB) throw new Error(SILENT);
+    this.forget();
+    this.own = { buffer, size: evenOut(db) };
   }
 
   private forget() {
@@ -234,6 +284,24 @@ export class Sound {
     if (this.own && 'stream' in this.own) URL.revokeObjectURL(this.own.stream.src);
     this.own = null;
   }
+}
+
+const SILENT = 'That song is silent. Try another one.';
+const level = (b: AudioBuffer) => loudness(Array.from({ length: b.numberOfChannels }, (_, i) => b.getChannelData(i)), b.sampleRate);
+
+/**
+ * How loud a song file is. Unpacking a whole hour would fill a phone, so a long file is judged by its first
+ * few minutes. Some kinds cannot be cut: those are read whole if they are not too big, else taken as usual.
+ */
+async function measure(file: File) {
+  const some = 5_000_000, late = new Promise<null>((ok) => setTimeout(() => ok(null), 5000));
+  const look = (part: Blob) => Promise.race([late, part.arrayBuffer().then((b) => new OfflineAudioContext(1, 1, 16_000).decodeAudioData(b)).then(level).catch(() => null)]);
+  if (file.size > some) {
+    const db = await look(file.slice(0, some));
+    // A silent beginning says nothing about the rest.
+    if (db !== null && db >= SILENT_DB) return db;
+  }
+  return (file.size < 20_000_000 ? await look(file) : null) ?? USUAL_DB;
 }
 
 function noise(ctx: BaseAudioContext, seconds: number) {
