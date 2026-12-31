@@ -13,12 +13,18 @@ for (const [how, lose] of [
   ['the button comes up unseen', (el: Element) => { el.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, buttons: 0, clientX: 400, clientY: 300, bubbles: true })); }],
 ] as const) test(`the speaker is let go when ${how}`, async ({ page }) => {
   // Without the camera's flight the speaker stays under the mouse.
+  await page.setViewportSize({ width: 900, height: 620 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await alone(page);
   await ready(page);
   await party(page);
   await expect(page.locator('.pins')).not.toHaveClass(/adrift/);
-  const box = (await page.locator('.speaker').boundingBox())!, x = box.x + box.width / 2, y = box.y + box.height - 20;
+  let x = 0, y = 0;
+  await expect.poll(async () => {
+    const box = (await page.locator('.speaker').boundingBox())!;
+    [x, y] = [box.x + box.width / 2, box.y + box.height - 20];
+    return page.evaluate(([x, y]) => !!document.elementFromPoint(x!, y!)?.closest('.speaker'), [x, y]);
+  }).toBe(true);
   await page.mouse.move(x, y);
   await page.mouse.down();
   await page.mouse.move(x + 50, y, { steps: 5 });
@@ -65,6 +71,8 @@ test('nothing in the dock or on the roof is cut off on a phone, at any size of s
 });
 
 test('the page says where you are and what the colours mean, and the key covers no control', async ({ page }) => {
+  // The key is on the map only where there is room for it.
+  await page.setViewportSize({ width: 900, height: 620 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await alone(page);
   await ready(page);
