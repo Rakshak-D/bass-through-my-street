@@ -52,7 +52,7 @@ export async function poster(p: Picture): Promise<Blob> {
     });
     if (law) LAW.forEach((text, i) => write(text, 48, H - 92 - law * (1 - i), `650 26px ${say}`));
   }
-  write('An estimate for comparing spots, not a decibel reading. Map © OpenStreetMap contributors.', 48, H - 28, `500 24px ${say}`);
+  write('An estimate for comparing spots, not a decibel reading. Map © OpenStreetMap contributors © OpenMapTiles.', 48, H - 28, `500 22px ${say}`);
   g.textAlign = 'right';
   write(PUBLIC.replace('https://', ''), W - 48, 66, `600 26px ${say}`);
   return new Promise((ok, no) => canvas.toBlob((b) => (b ? ok(b) : no(new Error('Could not make the picture.'))), 'image/png'));

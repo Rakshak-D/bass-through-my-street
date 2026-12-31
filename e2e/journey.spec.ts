@@ -481,6 +481,7 @@ test('a plan says so when somebody who stays awake gets louder, on the card, in 
   expect(written).toContain(words);
   // The picture is passed on to people who cannot reach this test server.
   expect(written).toContain('bass-through-my-street-mocha.vercel.app');
+  expect(written.join()).toContain('Map © OpenStreetMap contributors © OpenMapTiles.');
   expect(written.join()).not.toContain(new URL(page.url()).host);
   const theirs = await elsewhere(page, page.url());
   await theirs.getByRole('button', { name: 'See the plan' }).click();
@@ -720,4 +721,35 @@ test('a plan survives the size that is on already, a real check, and waves that 
   await page.locator('#save').click();
   await expect(card).toBeVisible();
   expect(await card.innerText()).toBe(`This is the party plan you were sent.\n\n${told}`);
+});
+
+test('the map credit can be read on the opening screen, in the story and on a roof, and lies on nothing else', async ({ page }) => {
+  test.slow();
+  await alone(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await ready(page);
+  const credit = page.locator('.maplibregl-ctrl-attrib');
+  /** Both names in full, on top where anybody can press them, and clear of the title and every control. */
+  const readable = async (where: string) => {
+    for (const [width, height] of [[360, 640], [390, 844], [768, 1024], [1440, 900]] as const) {
+      await page.setViewportSize({ width, height });
+      await expect.poll(() => credit.evaluate((box) => {
+        const b = box.getBoundingClientRect(), names = [...box.querySelectorAll('a')].filter((a) => { const r = a.getBoundingClientRect(); return r.width && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === a; }).map((a) => a.textContent);
+        const under = [...document.querySelectorAll('h1, .lede, .clock, .caption, .count, #search, button:not(.quiet, .floor), .fader, .roof, .home, .result')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && e.checkVisibility({ visibilityProperty: true }) && r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top; }).map((e) => e.id || e.className || e.tagName);
+        return [...names, ...(b.left >= 0 && b.top >= 0 && b.right <= innerWidth && b.bottom <= innerHeight ? [] : ['off the screen']), ...under].join();
+      }), { message: `${where} at ${width}x${height}`, timeout: 8000 }).toBe('OpenStreetMap,OpenMapTiles');
+    }
+  };
+  await readable('opening');
+  await page.locator('#watch').click();
+  await expect(page.locator('.caption')).toContainText('One street wants to dance');
+  await readable('story');
+  await expect(page.locator('body')).toHaveClass(/has-home/, { timeout: test.info().timeout * 0.3 });
+  await readable('story, in a bedroom');
+  await page.getByRole('button', { name: 'Skip' }).click();
+  await expect(page.locator('#story')).toBeHidden();
+  await expect.poll(() => count(page)).toBeGreaterThan(0);
+  await page.keyboard.press('v');
+  await expect(page.locator('#up-back')).toBeVisible();
+  await readable('roof');
 });
