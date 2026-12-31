@@ -1,3 +1,4 @@
+import { NoMap } from './data/tiles';
 import type { Laid } from './sim/engine';
 import { Engine, GONE } from './sim/engine';
 import type { Cell, LngLat } from './sim/geo';
@@ -75,7 +76,7 @@ export class Thinker {
         if ('tried' in data) return job.tried?.(...(data.tried as Parameters<Tried>));
         this.jobs.delete(data.id);
         if (data.error === undefined) return job.ok(data.value as never);
-        job.no(data.kind === 'stopped' ? new Stopped() : data.kind === 'unsupported' ? new Unsupported(data.error) : new Error(data.error));
+        job.no(data.kind === 'stopped' ? new Stopped() : data.kind === 'unsupported' ? new Unsupported(data.error) : data.kind === 'nomap' ? new NoMap(data.error) : new Error(data.error));
       };
     });
     this.ready.catch(() => undefined);

@@ -184,3 +184,35 @@ test('no building over the line is not the same as everyone asleep', async ({ pa
   await page.locator('#play').click();
   await expect(page.locator('#awake-word')).toHaveText('Everyone is asleep');
 });
+
+for (const [when, delay] of [['right after the start', 0], ['before the first waves are in', 1500]] as const) test(`a street that fails to load ${when} leaves the old one working`, async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.addInitScript((ms) => {
+    const send = Worker.prototype.postMessage;
+    if (ms) Worker.prototype.postMessage = function (this: Worker, m: { ask?: string }, ...more: never[]) { if (m?.ask === 'listen') setTimeout(() => send.call(this, m, ...more), ms); else send.call(this, m, ...more); } as never;
+  }, delay);
+  await alone(page);
+  await ready(page);
+  await page.locator('#start').click();
+  await page.locator('#q').fill('10, 76');
+  await page.locator('#q').press('Enter');
+  await expect(page.locator('#toast')).toHaveText('The map is not answering. Try Indiranagar, Dadar, Karol Bagh or Shivamogga.');
+  // The camera comes down by itself, and the count is there without another press.
+  await expect(page.locator('body')).not.toHaveClass(/opening|loading/);
+  await expect(page.locator('#awake')).toBeVisible();
+  await landed(page);
+});
+
+test('a street that takes longer than the camera still opens', async ({ page }) => {
+  const faults: string[] = [];
+  page.on('pageerror', (e) => faults.push(e.message));
+  await alone(page);
+  await page.route(/tiles\/11506-7309\.bin/, async (r) => { await new Promise((ok) => setTimeout(ok, 3200)); await r.continue(); });
+  await ready(page);
+  await page.locator('#start').click();
+  await pick(page, 'Dadar');
+  await expect(page.locator('#q')).toHaveAttribute('placeholder', /Dadar/);
+  await landed(page);
+  await expect(page.locator('body')).not.toHaveClass(/opening/);
+  expect(faults).toEqual([]);
+});

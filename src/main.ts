@@ -8,7 +8,7 @@ import { Cast } from './cast';
 import { CityLayer } from './city/layer';
 import { DEMOS, type Found } from './data/places';
 import { clockLine, tonight, type Tonight } from './data/tonight';
-import type { QuietPlace, StreetData } from './data/tiles';
+import { NoMap, type QuietPlace, type StreetData } from './data/tiles';
 import { Fader, LOWEST } from './fader';
 import { face } from './faces';
 import { Lookout } from './lookout';
@@ -161,8 +161,6 @@ async function open(center: LngLat, place: string, wish: Wish = {}): Promise<boo
 type Wish = { speaker?: LngLat; home?: LngLat; size?: SpeakerSize; dare?: Dare | null; heading?: Heading; floor?: LngLat; lift?: number };
 async function visitStreet(center: LngLat, place: string, wish: Wish): Promise<boolean> {
   const mine = ++opening;
-  clearTimeout(risen);
-  clearTimeout(coached);
   turn++;
   document.body.classList.add('loading');
   running?.abort();
@@ -176,7 +174,7 @@ async function visitStreet(center: LngLat, place: string, wish: Wish): Promise<b
     console.error(e);
     document.body.classList.remove('loading');
     if (e instanceof Unsupported || (!state && place === DEMOS[0]!.name)) fatal(e);
-    else if (state) say('The map is not answering. Try again in a moment.');
+    else if (state) stay(e);
     else {
       say('That street would not load, so here is Indiranagar.', 7000);
       await open(DEMOS[0]!.center, DEMOS[0]!.name);
@@ -184,6 +182,10 @@ async function visitStreet(center: LngLat, place: string, wish: Wish): Promise<b
     return false;
   }
   if (mine !== opening) return false;
+  // Only now is the old street over. Had this one failed, the camera would still have to come down there.
+  clearTimeout(risen);
+  clearTimeout(coached);
+  risen = 0;
   // It came after all. A street that took too long has already been given up on in words.
   $('fatal').hidden = true;
   openedAt = performance.now();
@@ -234,6 +236,13 @@ async function visitStreet(center: LngLat, place: string, wish: Wish): Promise<b
   }
   showDare();
   return true;
+}
+
+/** The other street never came, so this one carries on. Waves that were called off for the other one run again. */
+function stay(why: unknown) {
+  say(why instanceof NoMap ? `The map is not answering. Try ${DEMOS.map((d) => d.name.split(', ')[0]).join(', ').replace(/, (?=[^,]*$)/, ' or ')}.` : 'That street would not open. Try again in a moment.', 7000);
+  if (!driving && !dragging && !exact(state!)) void settle({ x: Math.round(at.x), y: Math.round(at.y) }, null, { keep: true });
+  refresh();
 }
 
 /** Ends any flight to or from a roof, because the street below is about to change. */
@@ -1762,8 +1771,7 @@ async function moveTo(where: LngLat) {
     if (mine !== opening) return;
     flying = false;
     stand(toLngLat(state!.street.frame, at));
-    refresh();
-    say('The map is not answering. Try again in a moment.');
+    stay(e);
   } finally {
     if (mine === opening) document.body.classList.remove('loading');
   }

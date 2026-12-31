@@ -1,3 +1,4 @@
+import { NoMap } from './data/tiles';
 import { Engine, type Laid } from './sim/engine';
 import { Stopped, Unsupported } from './sim/solver';
 
@@ -31,7 +32,7 @@ self.onmessage = async ({ data }: MessageEvent) => {
     else if (ask === 'listen') post({ id, value: await (engine.listen as (...a: unknown[]) => Promise<unknown>).call(engine, ...args, halt) });
     else post({ id, value: await (engine.plan as (...a: unknown[]) => Promise<unknown>).call(engine, ...args, (...tried: unknown[]) => post({ id, tried }), halt) });
   } catch (e) {
-    post({ id, error: (e as Error).message, kind: e instanceof Stopped ? 'stopped' : e instanceof Unsupported ? 'unsupported' : 'other' });
+    post({ id, error: (e as Error).message, kind: e instanceof Stopped ? 'stopped' : e instanceof Unsupported ? 'unsupported' : e instanceof NoMap ? 'nomap' : 'other' });
   } finally {
     stopped.delete(id);
   }

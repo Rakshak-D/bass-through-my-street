@@ -40,6 +40,16 @@ describe('the engine in its worker', () => {
     // The same buildings in the same order, not whatever the map answers this time.
     expect(FakeWorker.all[1]!.sent[0]!.args).toEqual([[77, 12], [home(71)], []]);
   });
+  it('tells a map that will not come from any other trouble', async () => {
+    const { NoMap } = await import('../src/data/tiles'), t = await make(), { id } = await t.load([77, 12]);
+    for (const [kind, map] of [['nomap', true], ['other', false]] as const) {
+      const job = t.listen(id, { x: 1, y: 1 }).catch((e) => e);
+      await settle();
+      const w = FakeWorker.all[0]!;
+      w.say({ id: w.sent.at(-1)!.id, error: 'Map tile answered 503', kind });
+      expect((await job) instanceof NoMap).toBe(map);
+    }
+  });
   it('keeps the street on screen however many others are looked at', async () => {
     const t = await make(), { id } = await t.load([77, 12]);
     const ask = async () => { const job = t.listen(id, { x: 1, y: 1 }); await settle(); const w = FakeWorker.all[0]!; w.say({ id: w.sent.at(-1)!.id, value: 'heard' }); return job; };

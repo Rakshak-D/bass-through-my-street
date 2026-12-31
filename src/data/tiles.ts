@@ -102,11 +102,14 @@ function readable(b: Uint8Array) {
   try { return !b.length || Object.keys(new VectorTile(new PbfReader(b)).layers).length > 0; } catch { return false; }
 }
 
+/** The map itself would not come. The saved streets still will. */
+export class NoMap extends Error {}
+
 export async function loadStreet(center: LngLat): Promise<StreetData> {
   const tiles = tilesAround(center, CITY_M), got = await Promise.allSettled(tiles.map(({ x, y }) => tileBytes(x, y)));
   const [here] = tilesAround(center, 0), middle = got[tiles.findIndex((t) => t.x === here!.x && t.y === here!.y)]!;
   // Without the piece you are standing on there is no street to show.
-  if (middle.status === 'rejected') throw middle.reason;
+  if (middle.status === 'rejected') throw new NoMap((middle.reason as Error).message);
   return assemble(center, tiles.flatMap(({ x, y }, i) => { const g = got[i]!; return g.status === 'fulfilled' ? [{ x, y, bytes: g.value }] : []; }), got.filter((g) => g.status === 'rejected').length);
 }
 
