@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { PbfWriter } from 'pbf';
+import { HOMES_FS, HOMES_VS } from '../src/city/shaders';
+import { heat } from '../src/heat';
 
 /** No outside service answers: only what is saved in the app. */
 const alone = (page: Page, home = new URL(test.info().project.use.baseURL!).hostname) => page.route((url) => url.hostname !== home && url.protocol.startsWith('http'), (r) => r.abort());
@@ -69,4 +71,47 @@ test('a street opened in the middle of a mall stands the speaker outside, not in
   expect(await count(page)).toBe(1);
   // In the wall it was -8 dB. Ten metres from two DJ speakers it is about 95.
   await expect.poll(async () => Number(await page.locator('#party-db').textContent())).toBeGreaterThan(85);
+});
+
+test('a building has the colour of its loudness at every moment of a kick, and nobody under the line looks awake', async ({ page }) => {
+  await alone(page);
+  await page.goto('/icon.svg');
+  const levels = [30, 45, 52, 59, 59.9, 60, 60.5, 66, 70, 74.9, 75, 80, 95], after = [0.001, 0.02, 0.1, 0.5, 1.5, 3];
+  // The real shader of the buildings, asked for one corner of one roof per loudness and moment.
+  const seen = await page.evaluate(({ vs, fs, levels, after }) => {
+    const gl = new OffscreenCanvas(1, 1).getContext('webgl2')!, p = gl.createProgram()!;
+    for (const [type, source] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]] as const) { const x = gl.createShader(type)!; gl.shaderSource(x, source); gl.compileShader(x); gl.attachShader(p, x); }
+    gl.transformFeedbackVaryings(p, ['vColour', 'vHome'], gl.INTERLEAVED_ATTRIBS);
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)!);
+    gl.useProgram(p);
+    const n = levels.length * after.length, homes = new Float32Array(256 * 2 * 4), corner = new Float32Array(n * 9);
+    levels.forEach((db, i) => after.forEach((t, j) => { const k = i * after.length + j; homes.set([db, db, 1e6, 10 - t], k * 4); corner.set([0, 0, 10, 0, 0, 1, k, 0, 0.5], k * 9); }));
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    for (const f of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, f, gl.NEAREST);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 256, 2, 0, gl.RGBA, gl.FLOAT, homes);
+    for (const [name, v] of [['uTime', 10], ['uMix', 1], ['uAdd', 0], ['uStill', 0], ['uPick', -1], ['uHover', -1], ['uRise', 1]] as const) gl.uniform1f(gl.getUniformLocation(p, name), v);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, corner, gl.STATIC_DRAW);
+    for (let i = 0; i < 3; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 36, i * 12); }
+    gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, gl.createBuffer());
+    gl.bufferData(gl.TRANSFORM_FEEDBACK_BUFFER, n * 28, gl.STATIC_READ);
+    gl.enable(gl.RASTERIZER_DISCARD);
+    gl.beginTransformFeedback(gl.POINTS);
+    gl.drawArrays(gl.POINTS, 0, n);
+    gl.endTransformFeedback();
+    const out = new Float32Array(n * 7);
+    gl.getBufferSubData(gl.TRANSFORM_FEEDBACK_BUFFER, 0, out);
+    return levels.map((_, i) => after.map((_, j) => [...out.slice((i * after.length + j) * 7, (i * after.length + j) * 7 + 4)]));
+  }, { vs: HOMES_VS, fs: HOMES_FS, levels, after });
+  const rgb = (c: string) => (c.startsWith('#') ? [1, 3, 5].map((k) => parseInt(c.slice(k, k + 2), 16)) : c.match(/\d+/g)!.map(Number)).map((v) => v / 255);
+  levels.forEach((db, i) => seen[i]!.forEach(([r, g, b, lights], j) => {
+    const want = rgb(heat(db)), got = [r!, g!, b!], k = Math.hypot(...got) / Math.hypot(...want), at = `${db} dB, ${after[j]} s after the kick`;
+    // Brighter or darker, but the same colour as on the poster.
+    got.forEach((v, c) => expect(Math.abs(v / k - want[c]!), at).toBeLessThan(0.01));
+    if (db < 60) expect(lights, at).toBe(0);
+    else if (after[j]! > 0.03) expect(lights, at).toBeGreaterThan(0.5);
+  }));
+  // The beat can still be seen.
+  expect(seen[7]![0]![0]! / seen[7]![5]![0]!).toBeGreaterThan(1.3);
 });

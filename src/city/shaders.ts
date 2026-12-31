@@ -1,12 +1,14 @@
 import { CELL, N, SIZE_M } from '../sim/geo';
-import { HEAT } from '../heat';
+import { HEAT, SHAKE } from '../heat';
+import { SLEEP_LIMIT } from '../sim/loudness';
 
 const rgb = (hex: string) => `vec3(${[1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255).toFixed(4)).join()})`;
 const NIGHT = rgb('#1b1140');
 /** The glow of a city on its own dust, where the ground meets the sky. */
 const HAZE = rgb('#4a2168');
+/** The same colours as `heat` in heat.ts, jumps included. */
 const heat = `vec3 heat(float db){ vec3 c=${rgb(HEAT[0]![1])};
-${HEAT.slice(1).map(([db, hex], i) => `c=mix(c,${rgb(hex)},clamp((db-${HEAT[i]![0]}.)/${db - HEAT[i]![0]}.,0.,1.));`).join('\n')}
+${HEAT.slice(1).map(([db, hex], i) => `c=mix(c,${rgb(hex)},${db > HEAT[i]![0] ? `clamp((db-${HEAT[i]![0]}.)/${db - HEAT[i]![0]}.,0.,1.)` : `step(${db}.,db)`});`).join('\n')}
 return c; }`;
 const HASH = 'float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }';
 /** r, g: loudness before and now. b, a: when the last kick and this kick arrive. */
@@ -36,11 +38,14 @@ void main(){
   float hop=since<.62?loud*exp(-since*7.)*sin(since*34.):0.;
   // Not the roof you are standing on, or it would hide the show.
   hop*=1.-chosen*uUp;
-  float awake=aMeta.x>=0.?smoothstep(57.,61.,db)*max(again,smoothstep(0.,.03,since)):0.;
+  // Nobody under the line gets a light. Just over it a few windows stay dark.
+  float awake=aMeta.x>=0.?step(${SLEEP_LIMIT}.,db)*mix(.7,1.,smoothstep(${SLEEP_LIMIT}.,63.,db))*max(again,smoothstep(0.,.03,since)):0.;
   p.z=(p.z+clamp(p.z*hop*.42,-1.4,3.2))*uRise;
   if(aSide.z>1.5) p.z+=max(0.,hop)*3.2;
-  float shown=db+9.*exp(-since*26.)-7.*smoothstep(1.4,2.6,since);
-  vec3 c=aMeta.x>=0.?heat(shown):${rgb('#271c56')};
+  vec3 c=aMeta.x>=0.?heat(db):${rgb('#271c56')};
+  // The kick lands as light, never as another colour: a colour says how loud it is in there. Afterwards the glow fades until the next one.
+  float felt=smoothstep(40.,75.,db);
+  if(aMeta.x>=0.) c*=1.+felt*(.55*exp(-since*18.)-.24*smoothstep(1.,2.6,since));
   // Woken a moment ago, asleep now: the colour of sleep.
   float calm=aMeta.x>=0.?saved(aMeta.x):0.;
   c=mix(c,vec3(.36,.66,.86)*(1.+.25*loud),calm*.86);
@@ -203,11 +208,11 @@ ${HOME}
 flat out float vFace; out float vAlpha;
 void main(){
   float db,since,again; home(aWho.x,db,since,again);
-  float up=smoothstep(59.5,60.5,db)*(since<90.?1.:0.);
+  float up=step(${SLEEP_LIMIT}.,db)*(since<90.?1.:0.);
   float phase=fract(uClock*.22+aWho.y*7.), rise=uStill>.5?.4:phase;
   vec3 p=aPos; float size;
   if(up>.5){
-    vFace=db>75.?2.:1.; vAlpha=step(fract(aWho.y*13.7),uDetail>.5?.62:.55);
+    vFace=db>=${SHAKE}.?2.:1.; vAlpha=step(fract(aWho.y*13.7),uDetail>.5?.62:.55);
     p.z+=4.5+(uStill>.5?0.:abs(sin(uClock*5.+aWho.y*20.))*1.6); size=7.4;
   } else {
     vFace=0.; vAlpha=step(fract(aWho.y*13.7),.13)*smoothstep(0.,.2,rise)*(1.-smoothstep(.65,1.,rise))*.85;
